@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_components.html" import notice %}
 
 {% block body_class %}app-page form-page{% endblock %}
 
@@ -16,6 +17,7 @@
         </div>
     </header>
 
+    {{ notice(upload_error, "error") }}
     <form method="post" enctype="multipart/form-data" class="app-card form-card">
         <div class="form-grid">
             <div class="field">
@@ -62,11 +64,12 @@
             <div class="document-panel">
                 <label for="signature" class="field-label">Digital Signature <span class="required-mark">*</span></label>
                 <div class="profile-upload-zone">
-                    <input type="file" id="signature" name="signature" accept=".png,.jpg,.jpeg" data-filename-id="signature-name" class="file-input-overlay">
+                    <input type="file" id="signature" name="signature" accept=".png,.jpg,.jpeg" data-filename-id="signature-name" class="file-input-overlay"
+                           data-max-bytes="{{ max_signature_bytes }}" data-limit="{{ signature_limit }}" aria-describedby="signature-help signature-name">
                     <span>Upload signature image</span>
-                    <small>PNG, JPG, or JPEG</small>
+                    <small id="signature-help">PNG, JPG, or JPEG. Up to {{ signature_limit }}.</small>
                 </div>
-                <div id="signature-name" class="file-name"></div>
+                <div id="signature-name" class="file-name" aria-live="polite"></div>
                 {% if signature_data_url %}
                 <div class="document-preview document-preview--image">
                     <img src="{{ signature_data_url }}" alt="Current signature">
@@ -79,11 +82,12 @@
             <div class="document-panel">
                 <label for="void_cheque" class="field-label">Void Cheque <span class="required-mark">*</span></label>
                 <div class="profile-upload-zone">
-                    <input type="file" id="void_cheque" name="void_cheque" accept=".pdf,application/pdf" {% if not has_saved_void_cheque %}required{% endif %} data-filename-id="void-cheque-name" class="file-input-overlay">
+                    <input type="file" id="void_cheque" name="void_cheque" accept=".pdf,application/pdf" {% if not has_saved_void_cheque %}required{% endif %} data-filename-id="void-cheque-name" class="file-input-overlay"
+                           data-max-bytes="{{ max_cheque_bytes }}" data-limit="{{ cheque_limit }}" aria-describedby="cheque-help void-cheque-name">
                     <span>Upload void cheque</span>
-                    <small>PDF only</small>
+                    <small id="cheque-help">PDF. Up to {{ cheque_limit }}.</small>
                 </div>
-                <div id="void-cheque-name" class="file-name"></div>
+                <div id="void-cheque-name" class="file-name" aria-live="polite"></div>
                 {% if has_saved_void_cheque %}
                 <p class="muted-copy">A void cheque is on file. Leave this blank to keep it.</p>
                 {% else %}

@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 MONEY_QUANTUM = Decimal("0.01")
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 ITEM_FIELD_PATTERN = re.compile(
-    r"^item_(?:name|usage|quantity|price)_(?P<form>\d+)_(?P<item>\d+)$"
+    r"^item_(?P<field>name|usage|quantity|price)_(?P<form>\d+)_(?P<item>\d+)$"
 )
 DOCUMENT_UPLOAD_TYPES = {
     ".pdf": ({"application/pdf"}, (b"%PDF-",)),
@@ -78,7 +78,7 @@ class UploadBudget:
         self.used_bytes += byte_count
         if self.used_bytes > self.max_bytes:
             raise SubmissionValidationError(
-                "file_too_large",
+                "batch_too_large",
                 "Combined invoice uploads exceed the configured limit",
             )
 
@@ -130,7 +130,8 @@ def _posted_item_numbers(form_data: FormData, form_num: int) -> set[int]:
         match = ITEM_FIELD_PATTERN.match(key)
         if not match or int(match.group("form")) != form_num:
             continue
-        if _form_str(form_data.get(key)):
+        value = _form_str(form_data.get(key))
+        if value and not (match["field"] == "quantity" and value == "1"):
             item_numbers.add(int(match.group("item")))
     return item_numbers
 
@@ -286,10 +287,31 @@ async def _parse_invoice_form(
     max_file_bytes: int,
 ) -> Invoice | None:
     vendor_name = _form_str(form_data.get(f"vendor_name_{form_num}"))
-    if not vendor_name:
-        return None
-
     purchase_date = _form_str(form_data.get(f"purchase_date_{form_num}"))
+    invoice_file = _uploaded_file(form_data.get(f"invoice_file_{form_num}"))
+    proof_of_payment_file = _uploaded_file(
+        form_data.get(f"proof_of_payment_{form_num}")
+    )
+    currency = _form_str(form_data.get(f"currency_{form_num}"), "CAD")
+    if not vendor_name:
+        fees = (
+            "discount_amount",
+            "shipping_amount",
+            "hst_gst_amount",
+            "us_additional_fees",
+        )
+        if (
+            purchase_date
+            or invoice_file
+            or proof_of_payment_file
+            or currency != "CAD"
+            or any(_form_str(form_data.get(f"{field}_{form_num}")) for field in fees)
+            or _posted_item_numbers(form_data, form_num)
+        ):
+            raise SubmissionValidationError(
+                "missing_vendor", f"Form {form_num} is missing its vendor"
+            )
+        return None
 
     sentry_sdk.add_breadcrumb(
         category="purchase_flow",
@@ -297,21 +319,16 @@ async def _parse_invoice_form(
         level="info",
     )
 
-    invoice_file = _uploaded_file(form_data.get(f"invoice_file_{form_num}"))
     if invoice_file is None:
         raise SubmissionValidationError(
             "invalid_submission", f"Form {form_num} is missing an invoice file"
         )
 
-    currency = _form_str(form_data.get(f"currency_{form_num}"), "CAD")
     if currency not in {"CAD", "USD"}:
         raise SubmissionValidationError(
             "invalid_submission", f"Form {form_num} has unsupported currency {currency}"
         )
 
-    proof_of_payment_file = _uploaded_file(
-        form_data.get(f"proof_of_payment_{form_num}")
-    )
     if currency == "USD" and proof_of_payment_file is None:
         raise SubmissionValidationError(
             "invalid_submission", f"Form {form_num} is missing proof of payment"
@@ -350,7 +367,7 @@ async def _parse_invoice_form(
         payment_extension = _validated_document_extension(
             proof_of_payment_file, f"Form {form_num} proof of payment"
         )
-        proof_of_payment_filename = f"{form_num}_proof_of_payment.{payment_extension}"
+        proof_of_payment_filename = f"proof_of_payment_{form_num}.{payment_extension}"
         proof_of_payment_path = _build_session_file_path(
             session_folder, proof_of_payment_filename, sessions_root
         )
@@ -382,6 +399,10 @@ async def _parse_invoice_form(
             "invalid_submission", f"Form {form_num} is invalid: {e.errors()}"
         ) from e
 
+    if form_submission.is_usd and form_submission.total_cad_amount <= 0:
+        raise SubmissionValidationError(
+            "missing_cad_amount", f"Form {form_num} is missing its Canadian amount"
+        )
     if not form_submission.is_usd:
         calculated_total = (
             form_submission.subtotal_amount
@@ -423,76 +444,46 @@ async def _run_submission_outputs(
     submitted_forms: list[Invoice],
     session_folder: str,
 ) -> SubmissionOutputResult:
-    purchase_request_filename = ""
     try:
         purchase_request_filename = await run_in_threadpool(
             create_purchase_request, user_info, submitted_forms, session_folder
         )
-    except Exception:
-        logger.exception("Failed to create purchase request (continuing anyway)")
-
-    expense_report_success = False
-    try:
-        expense_report_success = bool(
-            await run_in_threadpool(
-                create_expense_report, session_folder, user_info, submitted_forms
-            )
+        expense_report_success = await run_in_threadpool(
+            create_expense_report, session_folder, user_info, submitted_forms
         )
     except Exception:
-        logger.exception(
-            "Failed to copy and populate expense report template (continuing anyway)"
-        )
+        logger.exception("Could not generate the submission reports")
+        return SubmissionOutputResult()
+    if not purchase_request_filename or not expense_report_success:
+        return SubmissionOutputResult()
 
-    drive_folder_url = ""
     drive_folder_id = ""
-    drive_upload_success = False
+    drive_upload_success = sheets_log_success = False
     drive_client = GoogleDriveClient()
     try:
-        try:
-            success, drive_folder_url, drive_folder_id = await run_in_threadpool(
-                drive_client.create_session_folder_structure,
-                session_folder,
-                user_info,
-            )
-            if not success:
-                logger.warning("Failed to create Google Drive folder")
-        except Exception:
-            logger.exception("Failed to create Google Drive folder (continuing anyway)")
-
-        sheets_client: GoogleSheetsClient | None = None
-        sheets_log_success = False
-        try:
-            sheets_client = GoogleSheetsClient()
-            sheets_log_success = await run_in_threadpool(
-                sheets_client.log_purchase_request,
-                user_info,
-                submitted_forms,
-                drive_folder_url=drive_folder_url,
-            )
-        except Exception:
-            logger.exception("Failed to log to Google Sheets (continuing anyway)")
-        finally:
-            if sheets_client is not None:
-                await run_in_threadpool(sheets_client.close)
-
-        sentry_sdk.add_breadcrumb(
-            category="external_api",
-            message="Starting Google Drive upload",
-            level="info",
+        created, folder_url, drive_folder_id = await run_in_threadpool(
+            drive_client.create_session_folder_structure, session_folder, user_info
         )
-        try:
+        if created and folder_url and drive_folder_id:
             drive_upload_success = await run_in_threadpool(
                 drive_client.upload_session_folder,
                 session_folder,
                 user_info,
-                drive_folder_id or None,
+                drive_folder_id,
             )
-            logger.info(
-                "Google Drive upload completed: "
-                f"{'Success' if drive_upload_success else 'Failed'}"
-            )
-        except Exception:
-            logger.exception("Unexpected error in upload task")
+            if drive_upload_success:
+                sheets_client = GoogleSheetsClient()
+                try:
+                    sheets_log_success = await run_in_threadpool(
+                        sheets_client.log_purchase_request,
+                        user_info,
+                        submitted_forms,
+                        drive_folder_url=folder_url,
+                    )
+                finally:
+                    await run_in_threadpool(sheets_client.close)
+    except Exception:
+        logger.exception("Could not deliver the submission to finance")
     finally:
         await run_in_threadpool(drive_client.close)
 
@@ -528,21 +519,20 @@ def _profile_completion_redirect(
 
 
 async def _save_profile_documents(
-    user, session_folder: str, authenticated_email: str, sessions_root: Path
-) -> None:
+    user, session_folder: str, sessions_root: Path
+) -> bool:
     signature_path = _build_session_file_path(
         session_folder, "signature.png", sessions_root
     )
     if not await run_in_threadpool(save_signature_to_file, user, str(signature_path)):
-        logger.warning(f"Could not save signature for user {authenticated_email}")
+        return False
 
     void_cheque_path = _build_session_file_path(
         session_folder, "void_cheque.pdf", sessions_root
     )
-    if not await run_in_threadpool(
+    return await run_in_threadpool(
         save_void_cheque_to_file, user, str(void_cheque_path)
-    ):
-        logger.warning(f"Could not save void cheque for user {authenticated_email}")
+    )
 
 
 async def _parse_submitted_forms(
@@ -615,44 +605,37 @@ async def _complete_submission(
         user_info, submitted_forms, session_folder
     )
 
-    download_info = None
     if (
-        output_result.drive_upload_success
-        and output_result.drive_folder_id
-        and output_result.purchase_request_filename
+        not output_result.purchase_request_filename
+        or not output_result.expense_report_success
     ):
-        download_info = {
-            "drive_folder_id": output_result.drive_folder_id,
-            "excel_file": output_result.purchase_request_filename,
-        }
-
-    generated_outputs_complete = bool(output_result.purchase_request_filename) and (
-        output_result.expense_report_success
-    )
-    submission_complete = (
-        generated_outputs_complete
-        and output_result.drive_upload_success
-        and output_result.sheets_log_success
-    )
-    if submission_complete:
-        await _cleanup_session_folder(session_folder)
-    else:
-        logger.error(
-            "Submission outputs are incomplete; retaining local session folder "
-            f"{session_folder} (drive={output_result.drive_upload_success}, "
-            f"sheets={output_result.sheets_log_success})"
+        # Report generation finishes before the first external write.
+        logger.error("Report generation failed; keeping files in %s", session_folder)
+        return SubmissionWorkflowResult(
+            redirect_url=_dashboard_url(error="processing_failed")
         )
 
-    if not generated_outputs_complete:
+    if not (
+        output_result.drive_folder_id
+        and output_result.drive_upload_success
+        and output_result.sheets_log_success
+    ):
+        logger.error(
+            "Delivery to finance is incomplete; keeping files in %s", session_folder
+        )
         return SubmissionWorkflowResult(
-            redirect_url=_dashboard_url(error="processing_failed"),
+            redirect_url=_dashboard_url(error="submission_needs_review"),
             submission_status="needs_review",
         )
 
+    await _cleanup_session_folder(session_folder)
     return SubmissionWorkflowResult(
         redirect_url="/success",
-        download_info=download_info,
-        submission_status="succeeded" if submission_complete else "needs_review",
+        download_info={
+            "drive_folder_id": output_result.drive_folder_id,
+            "excel_file": output_result.purchase_request_filename,
+        },
+        submission_status="succeeded",
     )
 
 
@@ -677,10 +660,6 @@ async def process_submission_workflow(
     session_folder = await run_in_threadpool(
         create_session_folder, user.name, sessions_root
     )
-    await _save_profile_documents(
-        user, session_folder, authenticated_email, sessions_root
-    )
-
     forms_result = await _validated_submitted_forms(
         form_data,
         session_folder,
@@ -691,5 +670,12 @@ async def process_submission_workflow(
     )
     if isinstance(forms_result, SubmissionWorkflowResult):
         return forms_result
+
+    if not await _save_profile_documents(user, session_folder, sessions_root):
+        logger.error("Could not stage the required profile documents")
+        await _cleanup_session_folder(session_folder)
+        return SubmissionWorkflowResult(
+            redirect_url=_dashboard_url(error="profile_documents_failed")
+        )
 
     return await _complete_submission(user, forms_result, session_folder)
