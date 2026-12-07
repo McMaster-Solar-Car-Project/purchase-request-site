@@ -19,7 +19,6 @@ def _user_info() -> SubmissionUserInfo:
         e_transfer_email="transfer@example.com",
         address="123 Main St",
         team="Software",
-        signature="signature.png",
     )
 
 
