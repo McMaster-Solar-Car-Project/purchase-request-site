@@ -49,6 +49,7 @@ export function validateSubmission(maxForms, minimumTotalCents) {
         if (!date.value || date.value > today) return showFieldError(date, "Enter a purchase date on or before today.");
         const invoice = field("invoice_file");
         if (!invoice.files.length) return showFieldError(invoice, "Choose an invoice or receipt.");
+        if (!validateItems(number)) return false;
         const reimbursement = field("total_cad_amount");
         if (field("currency").value === "USD") {
             const proof = field("proof_of_payment");
@@ -56,9 +57,12 @@ export function validateSubmission(maxForms, minimumTotalCents) {
             if (!(reimbursement.valueAsNumber > 0)) {
                 return showFieldError(reimbursement, "Enter the amount paid in Canadian dollars.");
             }
+            const fees = field("us_additional_fees");
+            if (!(field("us_subtotal").valueAsNumber > 0 || fees.valueAsNumber > 0)) {
+                return showFieldError(content.querySelector('[name^="item_price_"]'), "The USD total must be greater than zero. Check the item prices and fees.");
+            }
         }
 
-        if (!validateItems(number)) return false;
         total += parseScaledAmount(reimbursement.value, preciseDecimalPlaces);
         hasInvoice = true;
     }

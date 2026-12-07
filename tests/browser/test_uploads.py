@@ -132,6 +132,34 @@ def test_picker_drop_and_draft_restore_respect_configured_limits(upload_page):
     assert receipt_error.inner_text() == ""
 
 
+def test_zero_usd_invoice_requires_a_price_or_fee(upload_page):
+    page, _ = upload_page
+    page.goto("http://dashboard.test/dashboard")
+    page.wait_for_selector("#draft-fields:not([inert])")
+    page.get_by_role("button", name="Invoice 1", exact=True).click()
+    page.locator("#vendor_name_1").fill("Supplier")
+    page.locator("#purchase_date_1").fill("2024-01-15")
+    page.locator("#currency_1").select_option("USD")
+    page.locator("#total_cad_amount_1").fill("125")
+    for field in ("invoice_file_1", "proof_of_payment_1"):
+        page.locator(f"#{field}").set_input_files(
+            {"name": "receipt.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-x"}
+        )
+    page.locator('[name="item_name_1_1"]').fill("Cable")
+    page.locator('[name="item_usage_1_1"]').fill("Power")
+    price = page.locator('[name="item_price_1_1"]')
+    price.fill("0")
+    submit = page.locator("#submit-all-btn")
+    submit.click()
+    assert price.evaluate("el => el === document.activeElement")
+
+    page.locator("#us_additional_fees_1").fill("5")
+    page.route("**/submit-all-requests", lambda route: route.fulfill(status=204))
+    with page.expect_request("**/submit-all-requests") as submitted:
+        submit.click()
+    assert submitted.value.method == "POST"
+
+
 @pytest.mark.parametrize(
     ("field", "name", "mime", "limit"),
     [

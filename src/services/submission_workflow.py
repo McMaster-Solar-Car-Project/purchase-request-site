@@ -403,6 +403,10 @@ async def _parse_invoice_form(
         raise SubmissionValidationError(
             "missing_cad_amount", f"Form {form_num} is missing its Canadian amount"
         )
+    if form_submission.is_usd and form_submission.us_total <= 0:
+        raise SubmissionValidationError(
+            "zero_usd_total", f"Form {form_num} has a zero USD total"
+        )
     if not form_submission.is_usd:
         calculated_total = (
             form_submission.subtotal_amount
@@ -610,7 +614,8 @@ async def _complete_submission(
         or not output_result.expense_report_success
     ):
         # Report generation finishes before the first external write.
-        logger.error("Report generation failed; keeping files in %s", session_folder)
+        logger.error("Report generation failed for %s", session_folder)
+        await _cleanup_session_folder(session_folder)
         return SubmissionWorkflowResult(
             redirect_url=_dashboard_url(error="processing_failed")
         )
