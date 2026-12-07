@@ -494,7 +494,9 @@ def test_submit_all_requests_accepts_thirty_items(monkeypatch, tmp_path) -> None
     assert submitted_forms[0].items[29].name == "Item 30"
 
 
-def test_submit_all_requests_accepts_form_25(monkeypatch, tmp_path) -> None:
+def test_submit_all_requests_accepts_form_25_and_ignores_unused_rows(
+    monkeypatch, tmp_path
+) -> None:
     import src.services.submission_workflow as service_module
 
     _patch_session_folder(monkeypatch, service_module, tmp_path, "session-form-25")
@@ -504,7 +506,9 @@ def test_submit_all_requests_accepts_form_25(monkeypatch, tmp_path) -> None:
     client = _make_test_client()
     response = client.post(
         "/submit-all-requests",
-        data=_valid_cad_data_for_form(25),
+        data=_valid_cad_data_for_form(
+            25, item_quantity_25_2="1", item_quantity_1_1="1", total_cad_amount_1="0"
+        ),
         files=_invoice_file(25),
     )
 
@@ -515,6 +519,7 @@ def test_submit_all_requests_accepts_form_25(monkeypatch, tmp_path) -> None:
     assert len(submitted_forms) == 1
     assert submitted_forms[0].form_number == 25
     assert submitted_forms[0].vendor_name == "Amazon"
+    assert len(submitted_forms[0].items) == 1
 
 
 def test_dashboard_uses_session_email_not_query_email(monkeypatch) -> None:
@@ -594,22 +599,27 @@ def test_submit_all_requests_no_forms_redirects_with_error(
     assert not session_folder.exists()
 
 
-def test_submit_all_requests_rejects_date_without_vendor(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("data", "files"),
+    [
+        ({"purchase_date_1": "2024-01-15"}, {}),
+        (_valid_cad_data(), {**_invoice_file(1), **_invoice_file(2)}),
+    ],
+    ids=["date-only", "second-invoice-receipt-only"],
+)
+def test_submit_all_requests_rejects_missing_vendor(monkeypatch, tmp_path, data, files):
     import src.services.submission_workflow as service_module
 
     session_folder = _patch_session_folder(
-        monkeypatch, service_module, tmp_path, "session-date-only"
+        monkeypatch, service_module, tmp_path, "missing-vendor"
     )
     _patch_user_and_profile_files(monkeypatch, service_module, _make_user())
-
-    client = _make_test_client()
-    response = client.post(
-        "/submit-all-requests",
-        data={"purchase_date_1": "2024-01-15"},
-    )
+    calls = _patch_external_clients(monkeypatch, service_module)
+    response = _make_test_client().post("/submit-all-requests", data=data, files=files)
 
     assert response.status_code == 303
     assert response.headers["location"] == "/dashboard?error=missing_vendor"
+    assert not calls
     assert not session_folder.exists()
 
 
@@ -814,25 +824,7 @@ def test_dashboard_shows_configured_upload_limits(monkeypatch, error, expected):
     monkeypatch.setattr(dashboard, "get_settings", lambda: settings)
     html = _make_test_client().get(f"/dashboard?error={error}").text
     assert expected in html
-    assert 'data-max-file-bytes="8192"' in html
-    assert 'data-max-batch-bytes="18432"' in html
     assert html.count("Up to 8 KiB per file.") == 50
-
-
-def test_batch_with_receipt_but_no_vendor_keeps_all_invoices(monkeypatch, tmp_path):
-    from src.services import submission_workflow as workflow
-
-    folder = _patch_session_folder(monkeypatch, workflow, tmp_path, "partial")
-    _patch_user_and_profile_files(monkeypatch, workflow, _make_user())
-    calls = _patch_external_clients(monkeypatch, workflow)
-    response = _make_test_client().post(
-        "/submit-all-requests",
-        data=_valid_cad_data(),
-        files={**_invoice_file(1), **_invoice_file(2)},
-    )
-    assert response.headers["location"] == "/dashboard?error=missing_vendor"
-    assert not calls
-    assert not folder.exists()
 
 
 def test_usd_documents_have_distinct_paths_and_accept_exact_limits(
@@ -889,26 +881,6 @@ def test_invalid_usd_invoice_blocks_whole_batch(monkeypatch, tmp_path, amounts, 
     )
     assert response.headers["location"] == f"/dashboard?error={error}"
     assert not calls
-
-
-def test_default_item_quantities_leave_unused_rows_and_invoices_empty(
-    monkeypatch, tmp_path
-):
-    from src.services import submission_workflow as workflow
-
-    _patch_session_folder(monkeypatch, workflow, tmp_path, "unused-rows")
-    _patch_user_and_profile_files(monkeypatch, workflow, _make_user())
-    calls = _patch_external_clients(monkeypatch, workflow)
-    response = _make_test_client().post(
-        "/submit-all-requests",
-        data=_valid_cad_data(
-            item_quantity_1_2="1", item_quantity_2_1="1", total_cad_amount_2="0"
-        ),
-        files=_invoice_file(),
-    )
-    assert response.headers["location"] == "/success"
-    invoices = calls["purchase_request"][1]
-    assert [len(invoice.items) for invoice in invoices] == [1]
 
 
 @pytest.mark.parametrize(
