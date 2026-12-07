@@ -271,7 +271,7 @@ def test_submit_all_requests_retains_files_when_sheets_log_fails(
     assert (session_folder / "1_Amazon.pdf").exists()
 
 
-def test_submit_all_requests_retains_files_when_report_generation_fails(
+def test_submit_all_requests_removes_files_when_report_generation_fails(
     monkeypatch, tmp_path
 ) -> None:
     import src.services.submission_workflow as service_module
@@ -299,8 +299,7 @@ def test_submit_all_requests_retains_files_when_report_generation_fails(
     assert response.headers["location"] == "/dashboard?error=processing_failed"
     assert "drive_folder" not in calls
     assert "sheets" not in calls
-    assert session_folder.exists()
-    assert (session_folder / "1_Amazon.pdf").exists()
+    assert not session_folder.exists()
 
 
 def test_submit_all_requests_recalculates_cad_totals(monkeypatch, tmp_path) -> None:
@@ -863,17 +862,24 @@ def test_usd_documents_have_distinct_paths_and_accept_exact_limits(
     assert Path(invoice.proof_of_payment_location).read_bytes() == b"%PDF-two"
 
 
-def test_usd_invoice_without_cad_amount_blocks_whole_batch(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("amounts", "error"),
+    [
+        ({"total_cad_amount_2": ""}, "missing_cad_amount"),
+        ({"item_price_2_1": "0", "us_subtotal_2": "125.00"}, "zero_usd_total"),
+    ],
+)
+def test_invalid_usd_invoice_blocks_whole_batch(monkeypatch, tmp_path, amounts, error):
     from src.services import submission_workflow as workflow
 
-    _patch_session_folder(monkeypatch, workflow, tmp_path, "missing-cad")
+    _patch_session_folder(monkeypatch, workflow, tmp_path, "invalid-usd")
     _patch_user_and_profile_files(monkeypatch, workflow, _make_user())
     calls = _patch_external_clients(monkeypatch, workflow)
     response = _make_test_client().post(
         "/submit-all-requests",
         data={
             **_valid_cad_data(),
-            **_valid_cad_data_for_form(2, currency_2="USD", total_cad_amount_2=""),
+            **_valid_cad_data_for_form(2, currency_2="USD", **amounts),
         },
         files={
             **_invoice_file(1),
@@ -881,7 +887,7 @@ def test_usd_invoice_without_cad_amount_blocks_whole_batch(monkeypatch, tmp_path
             "proof_of_payment_2": ("proof.pdf", b"%PDF-x", "application/pdf"),
         },
     )
-    assert response.headers["location"] == "/dashboard?error=missing_cad_amount"
+    assert response.headers["location"] == f"/dashboard?error={error}"
     assert not calls
 
 

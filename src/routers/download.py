@@ -27,9 +27,8 @@ def download_excel(
     download_info = request.session.get("download_info")
     if not isinstance(download_info, dict):
         raise HTTPException(status_code=404, detail="Excel file not found")
-    if submission_id is not None and str(submission_id) != download_info.get(
-        "submission_id"
-    ):
+    requested_id = str(submission_id) if submission_id is not None else None
+    if requested_id != download_info.get("submission_id"):
         raise HTTPException(
             status_code=404, detail="This report is no longer available in this session"
         )

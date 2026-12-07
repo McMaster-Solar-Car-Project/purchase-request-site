@@ -182,6 +182,7 @@ def test_old_confirmation_cannot_download_a_later_report(draft_app, monkeypatch)
             in client.get(f"/success?submission_id={draft_id}").text
         )
     assert "/download-excel" not in client.get(f"/success?submission_id={first}").text
+    assert client.get("/download-excel").status_code == 404
     assert client.get(f"/download-excel?submission_id={first}").status_code == 404
     assert (
         client.get(f"/download-excel?submission_id={second}").content == second.encode()
@@ -305,7 +306,7 @@ def test_workflow_confirms_success_only_after_every_output(
         "sheets": "needs_review",
     }
     assert result.submission_status == expected_status[failed_output]
-    assert folder.exists() == (failed_output is not None)
+    assert folder.exists() == (failed_output in {"drive", "sheets"})
 
 
 def test_full_size_batch_has_room_for_receipts_and_tracking_fields(

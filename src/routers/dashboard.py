@@ -69,6 +69,8 @@ def dashboard(
         )
     elif error == "missing_cad_amount":
         error_message = "Enter the Canadian amount paid for each USD invoice."
+    elif error == "zero_usd_total":
+        error_message = "Each USD invoice must total more than zero. Check the item prices and fees."
     elif error == "too_many_items":
         error_message = f"Each invoice can include up to {MAX_ITEMS_PER_FORM} items."
     elif error == "below_minimum":

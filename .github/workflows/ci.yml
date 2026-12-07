@@ -65,7 +65,13 @@ jobs:
       - name: Run ty
         run: uv run ty check src tests
       - name: Run tests
-        run: uv run pytest -vv
+        run: uv run pytest -vv --ignore=tests/browser
+      - name: Run browser tests in Chrome
+        run: |
+          npm ci
+          npm run build:css
+          google-chrome --version
+          uv run --frozen --with playwright==1.65.3 pytest -vv tests/browser
       # Check YAML formatting (pull request only)
       - name: Check YAML formatting (pull request only)
         if: github.event_name == 'pull_request'
