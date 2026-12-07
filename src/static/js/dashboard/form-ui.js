@@ -32,7 +32,7 @@ export function formatMoneyFields() {
 export function setFormExpanded(formNumber, expanded) {
     const content = document.getElementById(`form-${formNumber}`);
     const toggle = content.previousElementSibling.querySelector('[data-role="accordion-toggle"]');
-    content.style.display = expanded ? "block" : "none";
+    content.hidden = !expanded;
     toggle.textContent = expanded ? "-" : "+";
     toggle.setAttribute("aria-expanded", String(expanded));
 }
@@ -445,7 +445,6 @@ export function initializeDashboardUi(config) {
     maxItems = config.maxItems;
 
     for (let i = 1; i <= config.maxForms; i++) {
-        setFormExpanded(i, false);
         updateCurrencyLabels(i);
     }
 

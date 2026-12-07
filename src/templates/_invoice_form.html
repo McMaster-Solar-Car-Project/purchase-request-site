@@ -1,25 +1,25 @@
 {% macro item_row(form_num, item_num) -%}
 <div class="item-row" data-form="{{ form_num }}" data-item="{{ item_num }}">
-    <div class="item-input-group">
-        <label class="field-label">Item Name</label>
+    <label class="item-input-group">
+        <span class="field-label">Item Name</span>
         <input type="text" name="item_name_{{ form_num }}_{{ item_num }}" placeholder="Enter item name" class="field-control">
-    </div>
-    <div class="item-input-group">
-        <label class="field-label">Usage/Purpose</label>
+    </label>
+    <label class="item-input-group">
+        <span class="field-label">Usage/Purpose</span>
         <input type="text" name="item_usage_{{ form_num }}_{{ item_num }}" placeholder="What is this item for?" class="field-control">
-    </div>
-    <div class="item-input-group">
-        <label class="field-label">Quantity</label>
+    </label>
+    <label class="item-input-group">
+        <span class="field-label">Quantity</span>
         <input type="number" name="item_quantity_{{ form_num }}_{{ item_num }}" min="1" value="1" data-action="calc-item" data-form="{{ form_num }}" data-item="{{ item_num }}" class="field-control">
-    </div>
-    <div class="item-input-group">
-        <label class="field-label">Item Cost (<span class="currency-label-{{ form_num }}">CAD</span>)</label>
+    </label>
+    <label class="item-input-group">
+        <span class="field-label">Item Cost (<span class="currency-label-{{ form_num }}">CAD</span>)</span>
         <input type="number" name="item_price_{{ form_num }}_{{ item_num }}" min="0" step="0.00000001" placeholder="0.00" data-action="calc-item" data-form="{{ form_num }}" data-item="{{ item_num }}" class="field-control">
-    </div>
-    <div class="item-input-group">
-        <label class="field-label">Total</label>
+    </label>
+    <label class="item-input-group">
+        <span class="field-label">Total</span>
         <input type="number" name="item_total_{{ form_num }}_{{ item_num }}" readonly placeholder="0.00" class="field-control total-field">
-    </div>
+    </label>
     <div class="item-actions">
         <button type="button" class="button button--remove btn-remove" data-action="remove-item" data-form="{{ form_num }}" style="display: none;">Remove</button>
     </div>
@@ -57,7 +57,7 @@
             <button type="button" class="form-toggle toggle-glyph" data-role="accordion-toggle" aria-label="Invoice {{ form_num }}" aria-controls="form-{{ form_num }}" aria-expanded="false">+</button>
         </div>
     </div>
-    <div class="invoice-content form-accordion-content" id="form-{{ form_num }}">
+    <div class="invoice-content form-accordion-content" id="form-{{ form_num }}" hidden>
         <div class="reimbursement-form">
             <div class="invoice-grid">
                 <div class="form-group field">
