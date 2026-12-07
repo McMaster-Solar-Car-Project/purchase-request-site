@@ -1,123 +1,153 @@
 @media (prefers-reduced-motion: no-preference) {
-  .dashboard-header,
-  .page-header,
-  .notice,
-  .profile-panel,
-  .workflow-panel,
-  .app-card {
-    animation: rise-in 420ms ease both;
-  }
-
-  .workflow-panel {
-    animation-delay: 80ms;
+  .app-shell,
+  .auth-shell {
+    animation: rise-in 240ms ease-out;
   }
 }
 
 @keyframes rise-in {
   from {
-    opacity: 0;
-    transform: translateY(12px);
+    opacity: 0.85;
+    transform: translateY(4px);
   }
-
   to {
     opacity: 1;
     transform: translateY(0);
   }
 }
 
-@media (max-width: 1200px) {
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .main-menu-action,
+  .toggle-glyph {
+    transition: none;
+  }
+
+  .button:hover:enabled,
+  a.button:hover,
+  .main-menu-action:hover,
+  .main-menu-action:focus-visible,
+  .invoice-header .toggle-glyph {
+    transform: none;
+  }
+}
+
+@media (max-width: 1100px) {
   .dashboard-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .profile-panel {
     position: static;
   }
 
+  .requester-details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1.5rem;
+  }
+}
+
+@container (max-width: 46rem) {
   .item-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .item-actions {
-    align-items: stretch;
   }
 }
 
 @media (max-width: 860px) {
   .app-shell {
-    width: min(94vw, 1500px);
-    padding: 24px 0 44px;
+    padding-block: 24px 44px;
   }
 
   .dashboard-header,
   .page-header {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .page-header .button {
-    width: fit-content;
-  }
-
-  .action-bar,
-  .dashboard-help {
+  .action-bar {
     justify-content: flex-start;
+  }
+
+  .section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .dashboard-help {
+    max-width: 60ch;
     text-align: left;
+  }
+}
+
+@media (max-width: 600px) {
+  .app-shell {
+    width: calc(100% - 2rem);
+    padding-block: 1rem 2rem;
   }
 
   .main-menu-header {
-    grid-template-columns: 1fr;
-    align-items: start;
-  }
-
-  .main-menu-header h1 {
-    font-size: 2.3rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
   }
 
   .main-menu-logout {
-    width: fit-content;
+    justify-self: start;
   }
 
-  .main-menu-actions {
-    grid-template-columns: 1fr;
+  .main-menu-actions,
+  .document-grid,
+  .upload-grid,
+  .form-grid,
+  .invoice-grid,
+  .requester-details {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .main-menu-action {
-    min-height: 190px;
+    min-height: 0;
   }
 
-  .section-heading,
-  .panel-heading {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .form-grid,
-  .invoice-grid,
-  .upload-grid,
-  .financial-grid,
-  .document-grid {
-    grid-template-columns: 1fr;
+  .requester-details .meta-row {
+    grid-template-columns: 6.1rem minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: 0.5rem;
+    font-size: 0.9375rem;
   }
 
   .workflow-panel,
   .profile-panel,
   .invoice-content,
-  .invoice-header {
-    padding: 0.85rem;
+  .request-panel,
+  .document-panel {
+    padding: 0.75rem;
   }
 
   .invoice-header {
-    align-items: flex-start;
+    padding-inline: 0.75rem;
   }
 
-  .item-row {
-    grid-template-columns: 1fr;
+  .panel-heading {
+    align-items: center;
+    gap: 0.6rem;
   }
 
-  .button--primary,
-  .dashboard-actions .button {
+  .panel-heading .button {
+    flex-shrink: 0;
+  }
+
+  .draft-toolbar .notice {
+    flex-basis: 100%;
+  }
+
+  .item-input-group:nth-child(-n+2) {
+    grid-column: 1 / -1;
+  }
+
+  .financial-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .button--primary {
     width: 100%;
-    min-width: 0;
   }
-
 }
