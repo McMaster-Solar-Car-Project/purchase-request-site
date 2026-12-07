@@ -19,9 +19,8 @@ logger = logging.getLogger(__name__)
 
 
 def _normalize_postgres_url(url: str) -> str:
-    if url.startswith(("postgres://", "postgresql://")):
-        # SQLAlchemy 2.1 defaults to psycopg 3. This app ships psycopg2.
-        return "postgresql+psycopg2://" + url.split("://", 1)[1]
+    if url.startswith(("postgres://", "postgresql://", "postgresql+psycopg2://")):
+        return "postgresql+psycopg://" + url.split("://", 1)[1]
     return url
 
 

@@ -33,6 +33,19 @@ def test_testing_environment_uses_test_drive_parent() -> None:
     assert settings.google_drive_parent_folder_id != settings.google_drive_folder_id
 
 
+@pytest.mark.parametrize(
+    "scheme", ["postgres", "postgresql", "postgresql+psycopg2", "postgresql+psycopg"]
+)
+def test_postgres_urls_select_psycopg3_and_preserve_connection_options(scheme):
+    from src.db.schema import _normalize_postgres_url
+
+    connection = "user:p%40ss@db.example/app?sslmode=require"
+    assert (
+        _normalize_postgres_url(f"{scheme}://{connection}")
+        == f"postgresql+psycopg://{connection}"
+    )
+
+
 def test_production_environment_uses_production_drive_parent() -> None:
     settings = _settings(
         "production", SESSION_SECRET="stable-production-secret-123456789"
