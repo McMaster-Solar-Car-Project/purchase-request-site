@@ -1,7 +1,7 @@
 import logging
 import re
 import shutil
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
@@ -38,7 +38,7 @@ def _excel_number(value: Decimal) -> float:
 @contextmanager
 def _copied_template_workbook(
     template_path: str | Path, output_path: str | Path
-) -> Iterator[Workbook]:
+) -> Generator[Workbook]:
     """Yield a workbook copied from a template, cleaning up partial output on failure."""
     wb = None
     try:
