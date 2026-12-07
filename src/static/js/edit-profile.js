@@ -1,12 +1,13 @@
 function updateFileName(input, displayId) {
     const display = document.getElementById(displayId);
     if (!display) return;
-    if (input.files.length > 0) {
-        display.textContent = `Selected: ${input.files[0].name}`;
-        display.style.color = '#28a745';
-    } else {
-        display.textContent = '';
-    }
+    const file = input.files[0];
+    const error = file && file.size > Number(input.dataset.maxBytes)
+        ? `${file.name} exceeds the limit of ${input.dataset.limit}. Choose a smaller file.`
+        : "";
+    input.setCustomValidity(error);
+    display.classList.toggle("upload-error", Boolean(error));
+    display.textContent = error || file?.name || "";
 }
 
 function validateDefault() {

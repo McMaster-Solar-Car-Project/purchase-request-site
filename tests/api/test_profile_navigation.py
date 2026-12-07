@@ -87,3 +87,32 @@ def test_edit_profile_does_not_embed_void_cheque(monkeypatch) -> None:
     assert "A void cheque is on file" in response.text
     assert "fake-void-cheque" not in response.text
     assert "data:application/pdf" not in response.text
+
+
+def test_oversized_void_cheque_redirect_names_its_configured_limit(monkeypatch):
+    from src.routers import profile
+    from src.services import profile_updates
+
+    settings = profile.get_settings().model_copy(
+        update={"max_void_cheque_upload_bytes": 8}
+    )
+    monkeypatch.setattr(profile, "get_settings", lambda: settings)
+    monkeypatch.setattr(profile_updates, "get_settings", lambda: settings)
+    monkeypatch.setattr(profile, "get_user_by_email", lambda *_: FakeUser())
+    client = _make_client()
+    response = client.post(
+        "/edit-profile",
+        data={
+            "name": "Test User",
+            "email": "user@example.com",
+            "personal_email": "test@example.com",
+            "team": "Firmware",
+            "address": "Main St",
+        },
+        files={"void_cheque": ("cheque.pdf", b"%PDF-too large", "application/pdf")},
+    )
+    assert response.headers["location"] == "/edit-profile?error=void_cheque_too_large"
+    assert (
+        "Choose a void cheque PDF of 8 bytes or less."
+        in client.get(response.headers["location"]).text
+    )

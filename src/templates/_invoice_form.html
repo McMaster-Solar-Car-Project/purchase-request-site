@@ -26,25 +26,27 @@
 </div>
 {%- endmacro %}
 
-{% macro upload_field(form_num, field_name, label, filename_id, help_text, required_text="") -%}
+{% macro upload_field(form_num, field_name, label, filename_id, help_text, file_limit) -%}
 <div class="form-group field">
-    <label for="{{ field_name }}_{{ form_num }}" class="field-label">{{ label }}{{ required_text }}</label>
+    <label for="{{ field_name }}_{{ form_num }}" class="field-label">{{ label }}</label>
     <div class="custom-file-upload">
-        <div class="file-drop-area upload-zone" data-role="file-drop-area" data-input-id="{{ field_name }}_{{ form_num }}" data-filename-id="{{ filename_id }}-{{ form_num }}">
-            <input type="file" id="{{ field_name }}_{{ form_num }}" name="{{ field_name }}_{{ form_num }}" accept=".pdf,.jpg,.jpeg,.png,.gif" data-filename-id="{{ filename_id }}-{{ form_num }}" class="file-input">
+        <div class="file-drop-area upload-zone">
+            <input type="file" id="{{ field_name }}_{{ form_num }}" name="{{ field_name }}_{{ form_num }}" accept=".pdf,.jpg,.jpeg,.png,.gif" data-filename-id="{{ filename_id }}-{{ form_num }}"
+                   aria-describedby="{{ field_name }}_{{ form_num }}-help {{ field_name }}_{{ form_num }}-error" class="file-input-overlay">
             <p class="drop-text">
-                <span class="file-upload" data-role="file-upload-text" data-input-id="{{ field_name }}_{{ form_num }}">
+                <span class="file-upload" data-role="file-upload-text">
                     <b>Choose a file</b> or drag it here
                 </span>
             </p>
         </div>
         <span class="file-name" id="{{ filename_id }}-{{ form_num }}">No file chosen</span>
     </div>
-    <small class="field-help file-help">{{ help_text }}</small>
+    <small id="{{ field_name }}_{{ form_num }}-help" class="field-help file-help">{{ help_text }} Up to {{ file_limit }} per file.</small>
+    <small id="{{ field_name }}_{{ form_num }}-error" class="upload-error" aria-live="polite"></small>
 </div>
 {%- endmacro %}
 
-{% macro invoice_form(form_num, max_items_per_form=50) -%}
+{% macro invoice_form(form_num, max_items_per_form, file_limit) -%}
     <div class="invoice-card form-accordion" data-form="{{ form_num }}">
     <div class="invoice-header form-accordion-header" data-action="toggle-form" data-form="{{ form_num }}">
         <div>
@@ -52,7 +54,7 @@
         </div>
         <div class="form-header-actions invoice-actions">
             <button type="button" class="button button--clear btn-clear" data-action="clear-form" data-form="{{ form_num }}" title="Clear this form">Clear</button>
-            <span class="form-toggle toggle-glyph" data-role="accordion-toggle">+</span>
+            <button type="button" class="form-toggle toggle-glyph" data-role="accordion-toggle" aria-label="Invoice {{ form_num }}" aria-controls="form-{{ form_num }}" aria-expanded="false">+</button>
         </div>
     </div>
     <div class="invoice-content form-accordion-content" id="form-{{ form_num }}">
@@ -80,10 +82,10 @@
             </div>
 
             <div class="upload-grid">
-                {{ upload_field(form_num, "invoice_file", "Upload Invoice/Receipt", "invoice-filename", "Please upload your invoice or receipt as PDF, JPG, PNG, or GIF.") }}
+                {{ upload_field(form_num, "invoice_file", "Upload Invoice/Receipt", "invoice-filename", "PDF, JPG, PNG, or GIF.", file_limit) }}
 
                 <div class="proof-of-payment-section proof-of-payment-section-{{ form_num }}" style="display: none;">
-                    {{ upload_field(form_num, "proof_of_payment", "Proof of Payment", "payment-filename", "Required for USD purchases. Upload a bank transaction or payment confirmation.") }}
+                    {{ upload_field(form_num, "proof_of_payment", "Proof of Payment", "payment-filename", "For USD purchases, attach a bank transaction or payment confirmation as PDF, JPG, PNG, or GIF.", file_limit) }}
                 </div>
             </div>
 

@@ -51,6 +51,8 @@ def login(
     # Check user database
     user = get_user_by_email(db, email)
     if user and user.password == password:
+        if request.session.get("user_email") != email:
+            request.session.clear()
         request.session["authenticated"] = True
         request.session["user_email"] = email
         logger.info(f"🔐 User login: {user.name} ({email})")

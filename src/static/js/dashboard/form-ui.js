@@ -1,5 +1,5 @@
+import { displaySelection, initializeUploads, resetFileInput, validateSavedUploads } from "./uploads.js";
 import {
-    formatMoneyCents,
     formatMoneyFromPreciseAmount,
     formatMoneyInput,
     formatPreciseAmount,
@@ -29,17 +29,12 @@ export function formatMoneyFields() {
     formsToRecalculate.forEach(formNumber => calculateFinalTotal(formNumber));
 }
 
-function toggleForm(formNumber) {
+export function setFormExpanded(formNumber, expanded) {
     const content = document.getElementById(`form-${formNumber}`);
     const toggle = content.previousElementSibling.querySelector('[data-role="accordion-toggle"]');
-
-    if (content.style.display === "none" || content.style.display === "") {
-        content.style.display = "block";
-        toggle.textContent = "-";
-    } else {
-        content.style.display = "none";
-        toggle.textContent = "+";
-    }
+    content.style.display = expanded ? "block" : "none";
+    toggle.textContent = expanded ? "-" : "+";
+    toggle.setAttribute("aria-expanded", String(expanded));
 }
 
 function getItemsContainer(formNumber) {
@@ -215,13 +210,12 @@ function updateHstRequirement(formNumber, subtotal) {
 }
 
 function calculateFinalTotal(formNumber) {
-    const subtotal = parseMoneyCents(document.getElementById(`subtotal_amount_${formNumber}`).value);
-    const discount = parseMoneyCents(document.getElementById(`discount_amount_${formNumber}`).value);
-    const hstGst = parseMoneyCents(document.getElementById(`hst_gst_amount_${formNumber}`).value);
-    const shipping = parseMoneyCents(document.getElementById(`shipping_amount_${formNumber}`).value);
-
-    const total = subtotal - discount + hstGst + shipping;
-    document.getElementById(`total_cad_amount_${formNumber}`).value = formatMoneyCents(total > 0n ? total : 0n);
+    if (document.getElementById(`currency_${formNumber}`).value !== "CAD") return;
+    const amount = field => parseScaledAmount(
+        document.getElementById(`${field}_${formNumber}`).value, preciseDecimalPlaces
+    );
+    const total = amount("subtotal_amount") - amount("discount_amount") + amount("hst_gst_amount") + amount("shipping_amount");
+    document.getElementById(`total_cad_amount_${formNumber}`).value = formatMoneyFromPreciseAmount(total > 0n ? total : 0n);
 }
 
 function updateCurrencyLabels(formNumber) {
@@ -262,6 +256,7 @@ function updateCurrencyLabels(formNumber) {
 
         if (totalInput) {
             totalInput.removeAttribute("readonly");
+            totalInput.required = true;
             totalInput.value = "";
         }
         if (totalLabel) totalLabel.textContent = "Canadian Amount";
@@ -281,7 +276,10 @@ function updateCurrencyLabels(formNumber) {
         if (cadBreakdown) cadBreakdown.style.display = "grid";
         if (usdBreakdown) usdBreakdown.style.display = "none";
 
-        if (totalInput) totalInput.setAttribute("readonly", "");
+        if (totalInput) {
+            totalInput.required = false;
+            totalInput.setAttribute("readonly", "");
+        }
         if (totalLabel) totalLabel.textContent = "Total Reimbursement Amount";
         if (totalHelp) totalHelp.textContent = "Automatically calculated (Subtotal - Discount + Tax + Shipping)";
         calculateSubtotal(formNumber);
@@ -298,32 +296,9 @@ function updateCurrencyLabels(formNumber) {
         const proofOfPaymentInput = document.getElementById(`proof_of_payment_${formNumber}`);
         if (proofOfPaymentInput) {
             proofOfPaymentInput.required = false;
-            resetFileInput(proofOfPaymentInput, `payment-filename-${formNumber}`);
+            resetFileInput(proofOfPaymentInput);
         }
     }
-}
-
-function updateFileName(input, spanId) {
-    const filenameSpan = document.getElementById(spanId);
-    const dropArea = input.closest('[data-role="file-drop-area"]');
-    const dropTextSpan = dropArea ? dropArea.querySelector('[data-role="file-upload-text"]') : null;
-
-    if (!filenameSpan) return;
-
-    if (input.files && input.files[0]) {
-        const name = input.files[0].name;
-        filenameSpan.textContent = name;
-        if (dropTextSpan) dropTextSpan.textContent = name;
-    } else {
-        filenameSpan.textContent = "No file chosen";
-        if (dropTextSpan) dropTextSpan.innerHTML = "<b>Choose a file</b> or drag it here";
-    }
-}
-
-function resetFileInput(input, spanId) {
-    if (!input) return;
-    input.value = "";
-    updateFileName(input, spanId);
 }
 
 function clearForm(formNumber) {
@@ -352,8 +327,8 @@ function resetForm(formNumber) {
     const invoiceFileInput = document.getElementById(`invoice_file_${formNumber}`);
     const proofOfPaymentInput = document.getElementById(`proof_of_payment_${formNumber}`);
 
-    resetFileInput(invoiceFileInput, `invoice-filename-${formNumber}`);
-    resetFileInput(proofOfPaymentInput, `payment-filename-${formNumber}`);
+    resetFileInput(invoiceFileInput);
+    resetFileInput(proofOfPaymentInput);
 
     const itemsContainer = document.getElementById(`items-container-${formNumber}`);
     if (itemsContainer) {
@@ -400,28 +375,6 @@ function resetForm(formNumber) {
 
 }
 
-function handleDragOver(event) {
-    event.preventDefault();
-    event.currentTarget.classList.add("is-dragging");
-}
-
-function handleDragLeave(event) {
-    event.currentTarget.classList.remove("is-dragging");
-}
-
-function handleFileDrop(event, inputId, spanId) {
-    event.preventDefault();
-    event.currentTarget.classList.remove("is-dragging");
-
-    const fileInput = document.getElementById(inputId);
-    const files = event.dataTransfer.files;
-    if (files.length > 0) {
-        fileInput.files = files;
-        updateFileName(fileInput, spanId);
-        draftChanged(true);
-    }
-}
-
 function initializeStaticHandlers() {
     // Let the page scroll without changing focused numbers, including newly added items.
     document.addEventListener("wheel", event => {
@@ -436,7 +389,10 @@ function initializeStaticHandlers() {
     });
 
     document.querySelectorAll('[data-action="toggle-form"]').forEach(header => {
-        header.addEventListener("click", () => toggleForm(Number(header.dataset.form)));
+        header.addEventListener("click", () => {
+            const toggle = header.querySelector('[data-role="accordion-toggle"]');
+            setFormExpanded(header.dataset.form, toggle.getAttribute("aria-expanded") !== "true");
+        });
     });
 
     document.querySelectorAll('[data-action="clear-form"]').forEach(btn => {
@@ -477,44 +433,20 @@ function initializeStaticHandlers() {
         });
     });
 
-    document.querySelectorAll('[data-role="file-upload-text"]').forEach(trigger => {
-        trigger.addEventListener("click", () => {
-            const input = document.getElementById(trigger.dataset.inputId);
-            if (input) input.click();
-        });
-    });
-
-    document.querySelectorAll('[data-role="file-drop-area"]').forEach(area => {
-        area.addEventListener("dragover", handleDragOver);
-        area.addEventListener("dragleave", handleDragLeave);
-        area.addEventListener("drop", event => {
-            handleFileDrop(event, area.dataset.inputId, area.dataset.filenameId);
-        });
-    });
-
-    document.querySelectorAll('input[type="file"][data-filename-id]').forEach(input => {
-        input.addEventListener("change", () => updateFileName(input, input.dataset.filenameId));
-    });
+    const form = document.querySelector('form[action="/submit-all-requests"]');
+    initializeUploads(form);
+    form.addEventListener("invalid", event => {
+        const invoice = event.target.closest(".invoice-card");
+        if (invoice) setFormExpanded(invoice.dataset.form, true);
+    }, true);
 }
 
 export function initializeDashboardUi(config) {
     maxItems = config.maxItems;
 
     for (let i = 1; i <= config.maxForms; i++) {
-        const content = document.getElementById(`form-${i}`);
-        content.style.display = "none";
-
+        setFormExpanded(i, false);
         updateCurrencyLabels(i);
-
-        const proofOfPaymentWrapper = document.querySelector(`.proof-of-payment-section-${i}`);
-        if (proofOfPaymentWrapper) {
-            const currencySelect = document.getElementById(`currency_${i}`);
-            if (currencySelect && currencySelect.value === "USD") {
-                proofOfPaymentWrapper.style.display = "block";
-            } else {
-                proofOfPaymentWrapper.style.display = "none";
-            }
-        }
     }
 
     initializeStaticHandlers();
@@ -536,6 +468,15 @@ export function captureDashboardDraft(maxForms) {
         forms.push({ number, itemCount: getItemRows(number).length, fields });
     }
     return { forms, files };
+}
+
+export function invoiceHasEntries(content) {
+    return Array.from(content.querySelectorAll("input[name]:not([readonly]), select[name]")).some(input => {
+        if (input.type === "file") return input.files.length > 0;
+        if (input.name.startsWith("currency_")) return input.value !== "CAD";
+        if (input.name.startsWith("item_quantity_") && input.value === "1") return false;
+        return Boolean(input.value.trim());
+    });
 }
 
 export function restoreDashboardDraft(forms, files, maxForms) {
@@ -564,7 +505,7 @@ export function restoreDashboardDraft(forms, files, maxForms) {
                     const transfer = new DataTransfer();
                     transfer.items.add(file);
                     input.files = transfer.files;
-                    updateFileName(input, input.dataset.filenameId);
+                    displaySelection(input);
                 }
             } else if (!input.readOnly && Object.hasOwn(saved.fields, input.name)) {
                 input.value = saved.fields[input.name];
@@ -573,10 +514,7 @@ export function restoreDashboardDraft(forms, files, maxForms) {
         getItemRows(number).forEach((_, index) => calculateItemTotal(number, index + 1));
         // USD's manually entered CAD total is never recalculated from USD items.
         if (currency.value === "CAD") calculateFinalTotal(number);
-        const hasContent = Object.entries(saved.fields).some(([name, value]) =>
-            value && !name.startsWith("currency_") && !(name.startsWith("item_quantity_") && value === "1")
-        ) || Array.from(files.keys()).some(name => name.endsWith(`_${number}`));
-        content.style.display = hasContent ? "block" : "none";
-        content.previousElementSibling.querySelector('[data-role="accordion-toggle"]').textContent = hasContent ? "-" : "+";
+        setFormExpanded(number, invoiceHasEntries(content));
     }
+    validateSavedUploads(document.querySelector('form[action="/submit-all-requests"]'));
 }
