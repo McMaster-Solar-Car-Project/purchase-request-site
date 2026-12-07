@@ -14,13 +14,13 @@ dependencies = [
     "pydantic>=2.12.2",
     "sqlalchemy>=2.0.44",
     "slowapi>=0.1.9",
-    "sentry-sdk>=2.57.0",
+    "sentry-sdk>=3.0.2",
     "pydantic-settings>=2.13.1",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.7.0,<2.8.0",
+    "httpx2>=2.18.1,<2.19.0",
     "pytest>=8.3.0",
     "ruff>=0.15.18",
     "ty>=0.0.29",

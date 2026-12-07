@@ -5,8 +5,21 @@ on:
 jobs:
   docker-build-check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 15
     steps:
       - name: Checkout Repo in .venv
         uses: actions/checkout@v4
       - name: Build Docker image
         run: docker build -t purchase-request-site:${{ github.sha }} .
+      - name: Start the app against PostgreSQL
+        run: |
+          docker run -d --name purchase-request --network "${{ job.services.postgres.network }}" \
+            --env-file .env.example -e DATABASE_URL=postgresql://postgres@postgres/postgres \
+            purchase-request-site:${{ github.sha }}
+          docker exec purchase-request curl -fsS --retry 20 --retry-delay 1 --retry-all-errors \
+            http://127.0.0.1:8000/health || { docker logs purchase-request; exit 1; }

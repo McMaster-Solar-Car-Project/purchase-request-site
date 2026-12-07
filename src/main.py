@@ -1,6 +1,6 @@
 import logging
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -36,6 +36,7 @@ HEALTH_PATH_PREFIX = "/health"
 def configure_sentry() -> None:
     """Configure Sentry integrations for the running app."""
     settings = get_settings()
+    identity_terms = ["forwarded", "-ip", "remote-", "via", "-user"]
     sentry_sdk.init(
         dsn=settings.sentry_dsn,
         integrations=[
@@ -45,14 +46,22 @@ def configure_sentry() -> None:
         ],
         environment=settings.environment,
         release=settings.sentry_release,
-        enable_logs=True,
+        # Keep reimbursement forms and account details out of Sentry's request data.
+        data_collection={
+            "user_info": False,
+            "http_bodies": [],
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "denylist", "terms": identity_terms}},
+            "url_query_params": {"mode": "denylist", "terms": identity_terms},
+            "database_query_data": False,
+        },
         sample_rate=1.0,
         traces_sample_rate=settings.sentry_traces_sample_rate,
     )
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     """Run app startup/shutdown work outside module import."""
     logger.info(f"Started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     get_settings().sessions_root.mkdir(parents=True, exist_ok=True)
