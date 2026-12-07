@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from src.core.logging_utils import PURCHASE_REQUEST_SUBMITTED, log_user_activity
 from src.core.settings import (
     MAX_FORMS,
     MAX_ITEMS_PER_FORM,
@@ -213,11 +214,13 @@ async def submit_all_requests(
             await run_in_threadpool(
                 finish_submission, claim.user_id, draft_id, result.submission_status
             )
-        if result.download_info is not None and result.submission_status == "succeeded":
-            request.session["download_info"] = {
-                **result.download_info,
-                "submission_id": draft_id,
-            }
+        if result.submission_status == "succeeded":
+            log_user_activity(PURCHASE_REQUEST_SUBMITTED, authenticated_email)
+            if result.download_info is not None:
+                request.session["download_info"] = {
+                    **result.download_info,
+                    "submission_id": draft_id,
+                }
         url = result.redirect_url
         if draft_id:
             if result.submission_status == "succeeded":

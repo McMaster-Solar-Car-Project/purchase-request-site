@@ -9,7 +9,6 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from urllib.parse import urlencode
 
-import sentry_sdk
 from fastapi import HTTPException
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -312,12 +311,6 @@ async def _parse_invoice_form(
                 "missing_vendor", f"Form {form_num} is missing its vendor"
             )
         return None
-
-    sentry_sdk.add_breadcrumb(
-        category="purchase_flow",
-        message=f"Processing form {form_num}: {vendor_name}",
-        level="info",
-    )
 
     if invoice_file is None:
         raise SubmissionValidationError(
@@ -650,12 +643,6 @@ async def process_submission_workflow(
 ) -> SubmissionWorkflowResult:
     settings = get_settings()
     sessions_root = settings.sessions_root.resolve()
-
-    sentry_sdk.add_breadcrumb(
-        category="purchase_flow",
-        message="Started submission processing",
-        level="info",
-    )
 
     user = await _load_submission_user(authenticated_email)
     incomplete_result = _profile_completion_redirect(user, authenticated_email)

@@ -8,16 +8,13 @@ import sentry_sdk
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from sentry_sdk.integrations.fastapi import FastApiIntegration
-from sentry_sdk.integrations.logging import LoggingIntegration
-from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
 from slowapi.errors import RateLimitExceeded
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from src.core.assets import STATIC_ASSET_PREFIX, STATIC_DIRECTORY
-from src.core.logging_utils import configure_logging
+from src.core.logging_utils import configure_logging, configure_sentry
 from src.core.settings import get_settings
 from src.db.schema import init_database
 from src.routers.auth import router as auth_router
@@ -33,41 +30,17 @@ logger = logging.getLogger(__name__)
 HEALTH_PATH_PREFIX = "/health"
 
 
-def configure_sentry() -> None:
-    """Configure Sentry integrations for the running app."""
-    settings = get_settings()
-    identity_terms = ["forwarded", "-ip", "remote-", "via", "-user"]
-    sentry_sdk.init(
-        dsn=settings.sentry_dsn,
-        integrations=[
-            FastApiIntegration(),
-            LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
-            SqlalchemyIntegration(),
-        ],
-        environment=settings.environment,
-        release=settings.sentry_release,
-        # Keep reimbursement forms and account details out of Sentry's request data.
-        data_collection={
-            "user_info": False,
-            "http_bodies": [],
-            "cookies": {"mode": "off"},
-            "http_headers": {"request": {"mode": "denylist", "terms": identity_terms}},
-            "url_query_params": {"mode": "denylist", "terms": identity_terms},
-            "database_query_data": False,
-        },
-        sample_rate=1.0,
-        traces_sample_rate=settings.sentry_traces_sample_rate,
-    )
-
-
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     """Run app startup/shutdown work outside module import."""
     logger.info(f"Started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     get_settings().sessions_root.mkdir(parents=True, exist_ok=True)
-    configure_sentry()
-    await run_in_threadpool(init_database)
-    yield
+    configure_sentry(get_settings().sentry_dsn)
+    try:
+        await run_in_threadpool(init_database)
+        yield
+    finally:
+        await run_in_threadpool(sentry_sdk.get_client().close)
 
 
 def handle_exceed_limit(request: Request, exc: Exception):

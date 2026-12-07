@@ -63,6 +63,9 @@ lefthook install
 
 Contact Raj for the required environment variables before running the application. 
 
+Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, filter by
+`account_email:"member@example.com"` to see when that account logged in or successfully submitted a purchase request.
+
 ### 4. Run the Application
 
 **Important**: Run the application only with Docker. Do not run it with `uvicorn` directly.

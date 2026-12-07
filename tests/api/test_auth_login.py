@@ -24,6 +24,10 @@ def test_login_and_logout_manage_authentication_session(monkeypatch) -> None:
         return FakeUser()
 
     monkeypatch.setattr(auth_module, "get_user_by_email", fake_get_user_by_email)
+    activity = []
+    monkeypatch.setattr(
+        auth_module, "log_user_activity", lambda *args: activity.append(args)
+    )
 
     app = FastAPI()
     app.state.limiter = auth_module.limiter
@@ -48,6 +52,8 @@ def test_login_and_logout_manage_authentication_session(monkeypatch) -> None:
 
     client = TestClient(app, follow_redirects=False)
     client.get("/previous-account")
+    client.post("/login", data={"email": "user@example.com", "password": "wrong"})
+    assert not activity
 
     response = client.post(
         "/login",
@@ -66,3 +72,4 @@ def test_login_and_logout_manage_authentication_session(monkeypatch) -> None:
     assert response.status_code == 303
     assert response.headers["location"] == "/login"
     assert client.get("/session-state").json() == {}
+    assert activity == [("Login succeeded", "user@example.com")]

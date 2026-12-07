@@ -114,6 +114,10 @@ def test_success_is_committed_and_duplicate_submission_does_not_run_again(
     client.get("/test-login/1")
     draft_id = str(uuid4())
     calls = []
+    activity = []
+    monkeypatch.setattr(
+        dashboard, "log_user_activity", lambda *args: activity.append(args)
+    )
 
     async def submit(_form, _email):
         with sessions() as db:
@@ -127,6 +131,7 @@ def test_success_is_committed_and_duplicate_submission_does_not_run_again(
         assert response.status_code == 303
         assert response.headers["location"] == f"/success?submission_id={draft_id}"
     assert len(calls) == 1
+    assert activity == [("Purchase request submitted", "user1@example.com")]
     assert client.get(f"/draft-submissions/{draft_id}").json()["status"] == "succeeded"
     page = client.get(f"/success?submission_id={draft_id}")
     assert f'data-id="{draft_id}"' in page.text
@@ -138,6 +143,10 @@ def test_validation_rejection_can_be_corrected_and_retried(draft_app, monkeypatc
     client, _ = draft_app
     client.get("/test-login/1")
     draft_id = str(uuid4())
+    activity = []
+    monkeypatch.setattr(
+        dashboard, "log_user_activity", lambda *args: activity.append(args)
+    )
     outcomes = iter(
         [
             SubmissionWorkflowResult("/dashboard?error=below_minimum"),
@@ -152,6 +161,7 @@ def test_validation_rejection_can_be_corrected_and_retried(draft_app, monkeypatc
     response = client.post("/submit-all-requests", data=tracked_data(draft_id))
     assert response.headers["location"] == "/dashboard?error=below_minimum"
     assert client.get(f"/draft-submissions/{draft_id}").json()["status"] == "rejected"
+    assert not activity
     client.post("/submit-all-requests", data=tracked_data(draft_id))
     assert client.get(f"/draft-submissions/{draft_id}").json()["status"] == "succeeded"
 
