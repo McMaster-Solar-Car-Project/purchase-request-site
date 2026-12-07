@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from src.core.logging_utils import LOGIN_SUCCEEDED, log_user_activity
 from src.db.schema import get_db
 from src.models.user_service import get_user_by_email
 from src.routers.utils import limiter, templates
@@ -51,15 +52,15 @@ def login(
     # Check user database
     user = get_user_by_email(db, email)
     if user and user.password == password:
-        if request.session.get("user_email") != email:
+        if request.session.get("user_email") != user.email:
             request.session.clear()
         request.session["authenticated"] = True
-        request.session["user_email"] = email
-        logger.info(f"🔐 User login: {user.name} ({email})")
+        request.session["user_email"] = user.email
+        log_user_activity(LOGIN_SUCCEEDED, user.email)
 
         return RedirectResponse(url="/home", status_code=303)
     else:
-        logger.warning(f"🚫 Failed login attempt: {email}")
+        logger.warning("Failed login attempt")
         return templates.TemplateResponse(
             request=request,
             name="login.html",
