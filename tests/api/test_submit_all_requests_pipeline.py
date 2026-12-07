@@ -4,6 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.middleware.sessions import SessionMiddleware
@@ -265,12 +266,12 @@ def test_submit_all_requests_retains_files_when_sheets_log_fails(
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/success"
+    assert response.headers["location"] == "/dashboard?error=submission_needs_review"
     assert session_folder.exists()
     assert (session_folder / "1_Amazon.pdf").exists()
 
 
-def test_submit_all_requests_retains_files_when_report_generation_fails(
+def test_submit_all_requests_removes_files_when_report_generation_fails(
     monkeypatch, tmp_path
 ) -> None:
     import src.services.submission_workflow as service_module
@@ -279,7 +280,7 @@ def test_submit_all_requests_retains_files_when_report_generation_fails(
         monkeypatch, service_module, tmp_path, "session-report-failure"
     )
     _patch_user_and_profile_files(monkeypatch, service_module, _make_user())
-    _patch_external_clients(monkeypatch, service_module)
+    calls = _patch_external_clients(monkeypatch, service_module)
 
     def fail_purchase_request(*_args, **_kwargs):
         raise RuntimeError("purchase request generation failed")
@@ -296,8 +297,9 @@ def test_submit_all_requests_retains_files_when_report_generation_fails(
 
     assert response.status_code == 303
     assert response.headers["location"] == "/dashboard?error=processing_failed"
-    assert session_folder.exists()
-    assert (session_folder / "1_Amazon.pdf").exists()
+    assert "drive_folder" not in calls
+    assert "sheets" not in calls
+    assert not session_folder.exists()
 
 
 def test_submit_all_requests_recalculates_cad_totals(monkeypatch, tmp_path) -> None:
@@ -464,7 +466,7 @@ def test_submit_all_requests_rejects_combined_uploads_over_limit(
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/dashboard?error=file_too_large"
+    assert response.headers["location"] == "/dashboard?error=batch_too_large"
     assert "purchase_request" not in calls
     assert not session_folder.exists()
 
@@ -492,7 +494,9 @@ def test_submit_all_requests_accepts_thirty_items(monkeypatch, tmp_path) -> None
     assert submitted_forms[0].items[29].name == "Item 30"
 
 
-def test_submit_all_requests_accepts_form_25(monkeypatch, tmp_path) -> None:
+def test_submit_all_requests_accepts_form_25_and_ignores_unused_rows(
+    monkeypatch, tmp_path
+) -> None:
     import src.services.submission_workflow as service_module
 
     _patch_session_folder(monkeypatch, service_module, tmp_path, "session-form-25")
@@ -502,7 +506,9 @@ def test_submit_all_requests_accepts_form_25(monkeypatch, tmp_path) -> None:
     client = _make_test_client()
     response = client.post(
         "/submit-all-requests",
-        data=_valid_cad_data_for_form(25),
+        data=_valid_cad_data_for_form(
+            25, item_quantity_25_2="1", item_quantity_1_1="1", total_cad_amount_1="0"
+        ),
         files=_invoice_file(25),
     )
 
@@ -513,6 +519,7 @@ def test_submit_all_requests_accepts_form_25(monkeypatch, tmp_path) -> None:
     assert len(submitted_forms) == 1
     assert submitted_forms[0].form_number == 25
     assert submitted_forms[0].vendor_name == "Amazon"
+    assert len(submitted_forms[0].items) == 1
 
 
 def test_dashboard_uses_session_email_not_query_email(monkeypatch) -> None:
@@ -592,24 +599,27 @@ def test_submit_all_requests_no_forms_redirects_with_error(
     assert not session_folder.exists()
 
 
-def test_submit_all_requests_ignores_date_only_empty_form(
-    monkeypatch, tmp_path
-) -> None:
+@pytest.mark.parametrize(
+    ("data", "files"),
+    [
+        ({"purchase_date_1": "2024-01-15"}, {}),
+        (_valid_cad_data(), {**_invoice_file(1), **_invoice_file(2)}),
+    ],
+    ids=["date-only", "second-invoice-receipt-only"],
+)
+def test_submit_all_requests_rejects_missing_vendor(monkeypatch, tmp_path, data, files):
     import src.services.submission_workflow as service_module
 
     session_folder = _patch_session_folder(
-        monkeypatch, service_module, tmp_path, "session-date-only"
+        monkeypatch, service_module, tmp_path, "missing-vendor"
     )
     _patch_user_and_profile_files(monkeypatch, service_module, _make_user())
-
-    client = _make_test_client()
-    response = client.post(
-        "/submit-all-requests",
-        data={"purchase_date_1": "2024-01-15"},
-    )
+    calls = _patch_external_clients(monkeypatch, service_module)
+    response = _make_test_client().post("/submit-all-requests", data=data, files=files)
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/dashboard?error=no_forms"
+    assert response.headers["location"] == "/dashboard?error=missing_vendor"
+    assert not calls
     assert not session_folder.exists()
 
 
@@ -795,3 +805,97 @@ def test_submit_all_requests_sums_individually_rounded_invoice_totals(
     assert response.status_code == 303
     assert response.headers["location"] == "/success"
     assert len(calls["purchase_request"][1]) == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        ("file_too_large", "Each file can be up to 8 KiB"),
+        ("batch_too_large", "files in this batch exceed 18 KiB in total"),
+    ],
+)
+def test_dashboard_shows_configured_upload_limits(monkeypatch, error, expected):
+    from src.routers import dashboard
+
+    settings = dashboard.get_settings().model_copy(
+        update={"max_upload_file_bytes": 8192, "max_submission_upload_bytes": 18432}
+    )
+    monkeypatch.setattr(dashboard, "get_user_by_email", lambda *_: _make_user())
+    monkeypatch.setattr(dashboard, "get_settings", lambda: settings)
+    html = _make_test_client().get(f"/dashboard?error={error}").text
+    assert expected in html
+    assert html.count("Up to 8 KiB per file.") == 50
+
+
+def test_usd_documents_have_distinct_paths_and_accept_exact_limits(
+    monkeypatch, tmp_path
+):
+    from src.services import submission_workflow as workflow
+
+    _patch_session_folder(monkeypatch, workflow, tmp_path, "usd-files")
+    _patch_user_and_profile_files(monkeypatch, workflow, _make_user())
+    calls = _patch_external_clients(monkeypatch, workflow, drive_upload_success=False)
+    settings = workflow.get_settings().model_copy(
+        update={"max_upload_file_bytes": 8, "max_submission_upload_bytes": 16}
+    )
+    monkeypatch.setattr(workflow, "get_settings", lambda: settings)
+    response = _make_test_client().post(
+        "/submit-all-requests",
+        data=_valid_cad_data(currency_1="USD", vendor_name_1="proof of payment"),
+        files={
+            "invoice_file_1": ("invoice.pdf", b"%PDF-one", "application/pdf"),
+            "proof_of_payment_1": ("payment.pdf", b"%PDF-two", "application/pdf"),
+        },
+    )
+    assert response.headers["location"] == "/dashboard?error=submission_needs_review"
+    assert "sheets" not in calls
+    invoice = calls["purchase_request"][1][0]
+    assert Path(invoice.invoice_file_location).read_bytes() == b"%PDF-one"
+    assert Path(invoice.proof_of_payment_location).read_bytes() == b"%PDF-two"
+
+
+@pytest.mark.parametrize(
+    ("amounts", "error"),
+    [
+        ({"total_cad_amount_2": ""}, "missing_cad_amount"),
+        ({"item_price_2_1": "0", "us_subtotal_2": "125.00"}, "zero_usd_total"),
+    ],
+)
+def test_invalid_usd_invoice_blocks_whole_batch(monkeypatch, tmp_path, amounts, error):
+    from src.services import submission_workflow as workflow
+
+    _patch_session_folder(monkeypatch, workflow, tmp_path, "invalid-usd")
+    _patch_user_and_profile_files(monkeypatch, workflow, _make_user())
+    calls = _patch_external_clients(monkeypatch, workflow)
+    response = _make_test_client().post(
+        "/submit-all-requests",
+        data={
+            **_valid_cad_data(),
+            **_valid_cad_data_for_form(2, currency_2="USD", **amounts),
+        },
+        files={
+            **_invoice_file(1),
+            **_invoice_file(2),
+            "proof_of_payment_2": ("proof.pdf", b"%PDF-x", "application/pdf"),
+        },
+    )
+    assert response.headers["location"] == f"/dashboard?error={error}"
+    assert not calls
+
+
+@pytest.mark.parametrize(
+    "save_document", ["save_signature_to_file", "save_void_cheque_to_file"]
+)
+def test_missing_profile_documents_block_delivery(monkeypatch, tmp_path, save_document):
+    from src.services import submission_workflow as workflow
+
+    folder = _patch_session_folder(monkeypatch, workflow, tmp_path, "missing-document")
+    _patch_user_and_profile_files(monkeypatch, workflow, _make_user())
+    monkeypatch.setattr(workflow, save_document, lambda *_: False)
+    calls = _patch_external_clients(monkeypatch, workflow)
+    response = _make_test_client().post(
+        "/submit-all-requests", data=_valid_cad_data(), files=_invoice_file()
+    )
+    assert response.headers["location"] == "/dashboard?error=profile_documents_failed"
+    assert not calls
+    assert not folder.exists()

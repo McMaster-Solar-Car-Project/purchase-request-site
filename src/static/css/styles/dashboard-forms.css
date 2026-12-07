@@ -285,17 +285,27 @@
 }
 
 .upload-zone.is-dragging,
-.upload-zone:hover {
+.upload-zone:hover,
+.upload-zone:focus-within {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent), transparent 88%);
 }
 
-.file-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
+.upload-zone:focus-within,
+.profile-upload-zone:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.upload-error,
+.file-name.upload-error {
+  display: block;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.upload-error:not(:empty) {
+  margin-top: 0.4rem;
 }
 
 .drop-text {

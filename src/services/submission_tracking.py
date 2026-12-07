@@ -57,7 +57,7 @@ def claim_submission(email: str, draft_id: str, owner_id: str) -> SubmissionClai
         except IntegrityError:
             db.rollback()
 
-        # Only a pre-processing validation rejection is safe to retry. The
+        # Only a batch rejected before any external write is safe to retry. The
         # conditional UPDATE also prevents two tabs from claiming that retry.
         result = db.execute(
             update(DraftSubmission)

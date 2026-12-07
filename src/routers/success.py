@@ -41,17 +41,25 @@ def success_page(
         draft_owner_id = user.id
 
     session_download_info = request.session.get("download_info")
+    if submission_id is None and not session_download_info:
+        return RedirectResponse("/dashboard", status_code=303)
     if isinstance(session_download_info, dict):
         drive_folder_id = session_download_info.get("drive_folder_id")
         excel_file = session_download_info.get("excel_file")
+        report_id = session_download_info.get("submission_id")
     else:
-        drive_folder_id = excel_file = None
+        drive_folder_id = excel_file = report_id = None
 
-    if isinstance(drive_folder_id, str) and isinstance(excel_file, str):
+    if (
+        isinstance(drive_folder_id, str)
+        and isinstance(excel_file, str)
+        and (submission_id is None or str(submission_id) == report_id)
+    ):
         download_info = {
-            "drive_folder_id": drive_folder_id,
             "excel_file": excel_file,
-            "download_url": "/download-excel",
+            "download_url": f"/download-excel?submission_id={report_id}"
+            if report_id
+            else "/download-excel",
         }
 
     return templates.TemplateResponse(

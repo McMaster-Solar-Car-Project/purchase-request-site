@@ -125,7 +125,7 @@ class GoogleSheetsClient:
             logger.info(
                 f"Session data logged to Google Sheets. Updated {updated_rows} row(s), Total Amount: ${total_amount:.2f}"
             )
-            return True
+            return updated_rows == 1
 
         except HttpError:
             logger.exception("HTTP error logging session data")

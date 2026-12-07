@@ -19,6 +19,13 @@ EXPENSE_REPORT_MIN_ROWS = 10
 EXPENSE_REPORT_END_ROW = EXPENSE_REPORT_START_ROW + MAX_FORMS - 1
 
 
+def format_upload_size(size: int) -> str:
+    for unit, divisor in (("GiB", 1024**3), ("MiB", 1024**2), ("KiB", 1024)):
+        if size >= divisor and size % divisor == 0:
+            return f"{size // divisor} {unit}"
+    return f"{size:,} byte" if size == 1 else f"{size:,} bytes"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",

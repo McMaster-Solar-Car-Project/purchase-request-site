@@ -21,10 +21,17 @@ class ProfileUpdateResult:
     user_email: str
 
 
+class ProfileUploadSizeError(ValueError):
+    def __init__(self, field: str) -> None:
+        super().__init__(f"{field} exceeds the file size limit")
+        self.field = field
+
+
 def _uploaded_content(
     upload: UploadFile,
     empty_message: str,
     *,
+    field: str,
     max_bytes: int,
     allowed_suffixes: set[str],
     allowed_content_types: set[str],
@@ -43,7 +50,7 @@ def _uploaded_content(
     while chunk := upload.file.read(UPLOAD_CHUNK_BYTES):
         content_size += len(chunk)
         if content_size > max_bytes:
-            raise ValueError("Upload exceeds the file size limit")
+            raise ProfileUploadSizeError(field)
         content_parts.append(chunk)
 
     content = b"".join(content_parts)
@@ -87,6 +94,7 @@ def update_user_profile(
         _uploaded_content(
             signature,
             "Uploaded signature file is empty",
+            field="signature",
             max_bytes=settings.max_signature_upload_bytes,
             allowed_suffixes={".png", ".jpg", ".jpeg"},
             allowed_content_types={"image/png", "image/jpeg"},
@@ -110,6 +118,7 @@ def update_user_profile(
         _uploaded_content(
             void_cheque,
             "Uploaded void cheque file is empty",
+            field="void_cheque",
             max_bytes=settings.max_void_cheque_upload_bytes,
             allowed_suffixes={".pdf"},
             allowed_content_types={"application/pdf"},

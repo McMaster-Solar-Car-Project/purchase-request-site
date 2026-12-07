@@ -35,7 +35,19 @@ def test_login_and_logout_manage_authentication_session(monkeypatch) -> None:
     def session_state(request: Request) -> dict[str, object]:
         return dict(request.session)
 
+    @app.get("/previous-account")
+    def previous_account(request: Request):
+        request.session.update(
+            authenticated=True,
+            user_email="previous@example.com",
+            download_info={
+                "excel_file": "previous.xlsx",
+                "drive_folder_id": "previous",
+            },
+        )
+
     client = TestClient(app, follow_redirects=False)
+    client.get("/previous-account")
 
     response = client.post(
         "/login",

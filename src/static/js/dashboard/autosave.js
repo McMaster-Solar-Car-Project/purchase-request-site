@@ -211,8 +211,12 @@ export class DashboardAutosave {
     }
 
     bindEvents() {
-        this.form.addEventListener("input", event => this.schedule(event.target.type === "file"));
-        this.form.addEventListener("change", event => this.schedule(event.target.type === "file" || event.target.tagName === "SELECT"));
+        this.form.addEventListener("input", event => {
+            if (event.target.type !== "file") this.schedule();
+        });
+        this.form.addEventListener("change", event => {
+            if (event.target.type !== "file") this.schedule(event.target.tagName === "SELECT");
+        });
         document.addEventListener("draftchange", event => this.schedule(event.detail.immediate));
         this.discard.addEventListener("click", async () => {
             if (!this.canDiscard || !confirm("Discard this draft and its saved receipts? This does not cancel a submission already received by finance.")) return;

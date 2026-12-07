@@ -113,10 +113,8 @@ def create_expense_report(
                 ),
             )
 
-            try:
-                insert_signature_at_cell(ws, session_folder, "A34", 200, 60)
-            except Exception as e:
-                logger.warning(f"Failed to insert signature into expense report: {e}")
+            if not insert_signature_at_cell(ws, session_folder, "A34", 200, 60):
+                raise ValueError("Could not sign the expense report")
 
         return True
     except Exception:
@@ -186,10 +184,7 @@ def create_purchase_request(
             tab_name = f"Receipt{form.form_number}"
 
             if tab_name not in wb.sheetnames:
-                logger.warning(
-                    f"Tab '{tab_name}' not found in template, skipping form {form.form_number}"
-                )
-                continue
+                raise ValueError(f"Purchase request template is missing {tab_name}")
 
             ws = wb[tab_name]
             _hide_unused_rows(
@@ -238,6 +233,7 @@ def create_purchase_request(
             if form.is_usd:
                 ws["D7"] = _excel_number(round(form.exchange_rate, 4))
 
-            insert_signature_at_cell(ws, session_folder, "B68", 280, 70)
+            if not insert_signature_at_cell(ws, session_folder, "B68", 280, 70):
+                raise ValueError(f"Could not sign {tab_name}")
 
     return output_filename

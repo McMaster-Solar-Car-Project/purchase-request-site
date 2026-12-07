@@ -10,8 +10,9 @@ from sqlalchemy.orm import sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
 from src.core.assets import STATIC_ASSET_PREFIX
+from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM
 from src.db.schema import Base, DraftSubmission, User, get_db
-from src.routers import dashboard, success
+from src.routers import dashboard, download, success
 from src.services import submission_tracking
 from src.services.submission_workflow import SubmissionWorkflowResult
 
@@ -42,6 +43,7 @@ def draft_app(monkeypatch, tmp_path):
     app.add_middleware(SessionMiddleware, secret_key="test-secret")
     app.include_router(dashboard.router)
     app.include_router(success.router)
+    app.include_router(download.router)
 
     def database():
         with sessions() as db:
@@ -154,6 +156,39 @@ def test_validation_rejection_can_be_corrected_and_retried(draft_app, monkeypatc
     assert client.get(f"/draft-submissions/{draft_id}").json()["status"] == "succeeded"
 
 
+def test_old_confirmation_cannot_download_a_later_report(draft_app, monkeypatch):
+    client, _ = draft_app
+    client.get("/test-login/1")
+
+    async def submit(form, _email):
+        return SubmissionWorkflowResult(
+            "/success",
+            download_info={
+                "excel_file": "report.xlsx",
+                "drive_folder_id": str(form["draft_id"]),
+            },
+            submission_status="succeeded",
+        )
+
+    monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
+    monkeypatch.setattr(
+        download, "download_file_from_drive", lambda folder, _: folder.encode()
+    )
+    first, second = str(uuid4()), str(uuid4())
+    for draft_id in (first, second):
+        client.post("/submit-all-requests", data=tracked_data(draft_id))
+        assert (
+            f'href="/download-excel?submission_id={draft_id}"'
+            in client.get(f"/success?submission_id={draft_id}").text
+        )
+    assert "/download-excel" not in client.get(f"/success?submission_id={first}").text
+    assert client.get("/download-excel").status_code == 404
+    assert client.get(f"/download-excel?submission_id={first}").status_code == 404
+    assert (
+        client.get(f"/download-excel?submission_id={second}").content == second.encode()
+    )
+
+
 @pytest.mark.parametrize("raises", [False, True])
 def test_partial_or_uncertain_submission_keeps_draft_and_blocks_retry(
     draft_app, monkeypatch, raises
@@ -263,7 +298,49 @@ def test_workflow_confirms_success_only_after_every_output(
     folder = tmp_path / "submission"
     folder.mkdir()
     result = asyncio.run(workflow._complete_submission(user, [], str(folder)))
-    assert result.submission_status == (
-        "succeeded" if failed_output is None else "needs_review"
+    expected_status = {
+        None: "succeeded",
+        "report": "rejected",
+        "expense": "rejected",
+        "drive": "needs_review",
+        "sheets": "needs_review",
+    }
+    assert result.submission_status == expected_status[failed_output]
+    assert folder.exists() == (failed_output in {"drive", "sheets"})
+
+
+def test_full_size_batch_has_room_for_receipts_and_tracking_fields(
+    draft_app, monkeypatch
+):
+    client, _ = draft_app
+    client.get("/test-login/1")
+    data = tracked_data(str(uuid4()))
+    files = {}
+    invoice_fields = (
+        "vendor_name",
+        "purchase_date",
+        "currency",
+        "subtotal_amount",
+        "discount_amount",
+        "hst_gst_amount",
+        "shipping_amount",
+        "us_subtotal",
+        "us_additional_fees",
+        "total_cad_amount",
     )
-    assert folder.exists() == (failed_output is not None)
+    for number in range(1, MAX_FORMS + 1):
+        for name in invoice_fields:
+            data[f"{name}_{number}"] = "value"
+        for item in range(1, MAX_ITEMS_PER_FORM + 1):
+            for field in ("name", "usage", "quantity", "price", "total"):
+                data[f"item_{field}_{number}_{item}"] = "value"
+        for name in ("invoice_file", "proof_of_payment"):
+            files[f"{name}_{number}"] = ("file.pdf", b"%PDF-test", "application/pdf")
+
+    async def submit(form, _email):
+        assert len(form) == len(data) + len(files)
+        return SubmissionWorkflowResult("/success", submission_status="succeeded")
+
+    monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
+    response = client.post("/submit-all-requests", data=data, files=files)
+    assert response.headers["location"] == f"/success?submission_id={data['draft_id']}"

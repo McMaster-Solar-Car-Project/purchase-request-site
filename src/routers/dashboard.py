@@ -15,7 +15,12 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
+from src.core.settings import (
+    MAX_FORMS,
+    MAX_ITEMS_PER_FORM,
+    format_upload_size,
+    get_settings,
+)
 from src.db.schema import get_db
 from src.models.user_service import (
     get_user_by_email,
@@ -43,6 +48,8 @@ def dashboard(
     authenticated_email: str = Depends(get_authenticated_user_email),
 ):
     settings = get_settings()
+    file_limit = format_upload_size(settings.max_upload_file_bytes)
+    batch_limit = format_upload_size(settings.max_submission_upload_bytes)
     user = get_user_by_email(db, authenticated_email)
     if not user:
         logger.error(f"User not found in database: {authenticated_email}")
@@ -56,6 +63,14 @@ def dashboard(
         error_message = "Please complete at least one invoice form before submitting. Make sure to fill in the vendor name, purchase date, upload an invoice file, and add at least one item."
     elif error == "invalid_items":
         error_message = "Please fully complete each item row before submitting."
+    elif error == "missing_vendor":
+        error_message = (
+            "Enter a vendor for each invoice you started, or clear that invoice."
+        )
+    elif error == "missing_cad_amount":
+        error_message = "Enter the Canadian amount paid for each USD invoice."
+    elif error == "zero_usd_total":
+        error_message = "Each USD invoice must total more than zero. Check the item prices and fees."
     elif error == "too_many_items":
         error_message = f"Each invoice can include up to {MAX_ITEMS_PER_FORM} items."
     elif error == "below_minimum":
@@ -70,17 +85,18 @@ def dashboard(
     elif error == "invalid_file":
         error_message = "Upload a valid PDF, PNG, JPG, JPEG, or GIF document."
     elif error == "file_too_large":
-        error_message = "One or more uploads exceeded the configured size limit."
+        error_message = f"Choose a smaller invoice or proof of payment. Each file can be up to {file_limit}."
+    elif error == "batch_too_large":
+        error_message = f"The files in this batch exceed {batch_limit} in total. Replace one or more with smaller files."
+    elif error == "profile_documents_failed":
+        error_message = "We couldn't attach your signature or void cheque. Your batch hasn't been sent. Try submitting again."
     elif error == "processing_failed":
         error_message = (
-            "We could not generate all required submission files. Your uploads were "
-            "retained for recovery."
+            "We couldn't generate the reports. Your batch hasn't been sent to finance. "
+            "Try again or contact finance if this keeps happening."
         )
     elif error == "submission_needs_review":
-        error_message = (
-            "Your submission needs attention. Your draft has been kept. "
-            "Check with finance before submitting again."
-        )
+        error_message = "Your submission needs attention. Check with finance before submitting again."
     elif error == "submission_processing":
         error_message = "This batch is already being processed. Do not submit it again."
     elif updated:
@@ -111,6 +127,10 @@ def dashboard(
             "draft_owner_id": user.id,
             "max_items_per_form": MAX_ITEMS_PER_FORM,
             "max_forms": MAX_FORMS,
+            "max_file_bytes": settings.max_upload_file_bytes,
+            "max_batch_bytes": settings.max_submission_upload_bytes,
+            "file_limit": file_limit,
+            "batch_limit": batch_limit,
             "minimum_total_cad_amount": f"{settings.minimum_total_cad_amount:.2f}",
             "minimum_total_cad_cents": int(settings.minimum_total_cad_amount * 100),
         },
@@ -152,7 +172,7 @@ async def submit_all_requests(
 ):
     form_data = await request.form(
         max_files=MAX_FORMS * 2,
-        max_fields=MAX_FORMS * (MAX_ITEMS_PER_FORM * 5 + 10),
+        max_fields=MAX_FORMS * (MAX_ITEMS_PER_FORM * 5 + 10) + 2,  # draft ID and owner
     )
     try:
         raw_draft_id = form_data.get("draft_id")
@@ -193,8 +213,11 @@ async def submit_all_requests(
             await run_in_threadpool(
                 finish_submission, claim.user_id, draft_id, result.submission_status
             )
-        if result.download_info is not None:
-            request.session["download_info"] = result.download_info
+        if result.download_info is not None and result.submission_status == "succeeded":
+            request.session["download_info"] = {
+                **result.download_info,
+                "submission_id": draft_id,
+            }
         url = result.redirect_url
         if draft_id:
             if result.submission_status == "succeeded":
