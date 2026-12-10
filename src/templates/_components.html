@@ -5,3 +5,10 @@
 </div>
 {% endif %}
 {%- endmacro %}
+
+{% macro profile_warning(extra_class="") -%}
+<div class="notice notice--warning {{ extra_class }}">
+    Your profile is incomplete. Update your information before starting a purchase request.
+    <a href="/edit-profile">Edit Information</a>
+</div>
+{%- endmacro %}

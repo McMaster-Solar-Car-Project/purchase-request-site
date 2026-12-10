@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.db.schema import DraftSubmission, SessionLocal
-from src.models.user_service import get_user_by_email
+from src.models.user_service import get_user_id_by_email
 
 
 @dataclass(frozen=True)
@@ -35,12 +35,11 @@ def submission_status(db: Session, user_id: int, draft_id: str) -> dict:
 
 def claim_submission(email: str, draft_id: str, owner_id: str) -> SubmissionClaim:
     with SessionLocal() as db:
-        user = get_user_by_email(db, email)
-        if user is None:
+        user_id = get_user_id_by_email(db, email)
+        if user_id is None:
             raise HTTPException(status_code=401, detail="Please log in again")
-        if owner_id != str(user.id):
+        if owner_id != str(user_id):
             raise HTTPException(status_code=409, detail="The signed-in account changed")
-        user_id = user.id
         now = datetime.now(UTC)
         db.add(
             DraftSubmission(

@@ -46,6 +46,7 @@ def test_versioned_assets_serve_entry_script_and_relative_imports() -> None:
         entry_url = f"{STATIC_ASSET_PREFIX}/js/dashboard.js"
         entry = client.get(entry_url)
         assert entry.status_code == 200
+        assert entry.headers["content-encoding"] == "gzip"
         assert "import { DashboardAutosave }" in entry.text
 
         module_url = urljoin(entry_url, "./dashboard/autosave.js")

@@ -40,7 +40,6 @@ def download_excel(
 
     try:
         file_content = download_file_from_drive(drive_folder_id, excel_file)
-        # Return the file content as a streaming response
         return Response(
             content=file_content,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

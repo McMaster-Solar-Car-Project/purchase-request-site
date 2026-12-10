@@ -1,93 +1,38 @@
-export const preciseDecimalPlaces = 8;
-export const moneyDecimalPlaces = 2;
+// Item prices have eight decimal places. Keep their integer units until rounding to cents.
+export const unitsPerCent = 1_000_000n;
+const unitsPerDollar = 100_000_000n;
 
-function decimalScale(decimalPlaces) {
-    return 10n ** BigInt(decimalPlaces);
-}
-
-export function parseScaledAmount(value, decimalPlaces, round = true) {
-    const rawValue = String(value ?? "").trim();
-    if (!rawValue) return 0n;
-
-    const match = rawValue.match(/^(\d*)(?:\.(\d*))?$/);
-    if (!match || (!match[1] && !match[2])) return 0n;
-
-    const wholePart = match[1] || "0";
-    const fractionPart = match[2] || "";
-    const scale = decimalScale(decimalPlaces);
-    const normalizedFraction = fractionPart.padEnd(decimalPlaces + 1, "0");
-    const keptFraction = normalizedFraction.slice(0, decimalPlaces) || "0";
-    const nextDigit = Number(normalizedFraction[decimalPlaces] || "0");
-
-    let scaledValue = BigInt(wholePart) * scale + BigInt(keptFraction);
-    if (round && nextDigit >= 5) {
-        scaledValue += 1n;
-    }
-
-    return scaledValue;
+export function parseAmount(value) {
+    const match = String(value).trim().match(/^(\d*)(?:\.(\d*))?$/);
+    if (!match) return 0n;
+    const [, whole, fraction = ""] = match;
+    const units = BigInt(whole) * unitsPerDollar + BigInt(fraction.slice(0, 8).padEnd(8, "0"));
+    return fraction[8] >= "5" ? units + 1n : units;
 }
 
 export function parseQuantity(value) {
-    const rawValue = String(value ?? "").trim();
-    if (!/^\d+$/.test(rawValue)) return 0n;
-    return BigInt(rawValue);
+    const digits = String(value).trim();
+    return /^\d+$/.test(digits) ? BigInt(digits) : 0n;
 }
 
-function formatScaledAmount(scaledValue, decimalPlaces) {
-    const scale = decimalScale(decimalPlaces);
-    const isNegative = scaledValue < 0n;
-    const absoluteValue = isNegative ? -scaledValue : scaledValue;
-    const wholePart = absoluteValue / scale;
-    const fractionPart = String(absoluteValue % scale)
-        .padStart(decimalPlaces, "0")
-        .replace(/0+$/, "");
-    const sign = isNegative ? "-" : "";
-
-    return fractionPart ? `${sign}${wholePart}.${fractionPart}` : `${sign}${wholePart}`;
+function formatDecimal(units, places) {
+    const digits = String(units < 0n ? -units : units).padStart(places + 1, "0");
+    const whole = digits.slice(0, -places);
+    const fraction = digits.slice(-places).replace(/0+$/, "");
+    return (units < 0n ? "-" : "") + whole + (fraction ? "." + fraction : "");
 }
 
-function roundScaledAmount(scaledValue, fromDecimalPlaces, toDecimalPlaces) {
-    if (fromDecimalPlaces === toDecimalPlaces) {
-        return scaledValue;
-    }
-
-    if (fromDecimalPlaces < toDecimalPlaces) {
-        return scaledValue * decimalScale(toDecimalPlaces - fromDecimalPlaces);
-    }
-
-    const divisor = decimalScale(fromDecimalPlaces - toDecimalPlaces);
-    const halfDivisor = divisor / 2n;
-
-    if (scaledValue < 0n) {
-        return (scaledValue - halfDivisor) / divisor;
-    }
-    return (scaledValue + halfDivisor) / divisor;
-}
-
-export function formatPreciseAmount(scaledValue) {
-    return formatScaledAmount(scaledValue, preciseDecimalPlaces);
-}
-
-export function formatMoneyFromPreciseAmount(scaledValue) {
-    const cents = roundScaledAmount(
-        scaledValue,
-        preciseDecimalPlaces,
-        moneyDecimalPlaces
-    );
-    return formatScaledAmount(cents, moneyDecimalPlaces);
-}
-
-export function parseMoneyCents(value) {
-    return parseScaledAmount(value, moneyDecimalPlaces);
+export function formatPreciseAmount(units) {
+    return formatDecimal(units, 8);
 }
 
 export function formatMoneyCents(cents) {
-    return formatScaledAmount(cents, moneyDecimalPlaces);
+    return formatDecimal(cents, 2);
 }
 
-export function formatMoneyInput(input) {
-    if (!input.value.trim()) return;
-    input.value = formatMoneyCents(parseMoneyCents(input.value));
+export function formatMoney(units) {
+    const halfCent = unitsPerCent / 2n;
+    return formatMoneyCents((units + (units < 0n ? -halfCent : halfCent)) / unitsPerCent);
 }
 
 export function todayIsoDate() {

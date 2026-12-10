@@ -1,6 +1,6 @@
 import { captureDashboardDraft, restoreDashboardDraft } from "./form-ui.js";
 import {
-    DraftConflict, clearDraft, getSubmissionStatus, loadDraft, newDraftId,
+    DraftConflict, clearDraft, getSubmissionStatus, isCurrentDraft, loadDraft, newDraftId,
     notifyDraftChange, readDraft, resumeDraft, saveDraft,
 } from "./draft-storage.js";
 
@@ -19,7 +19,6 @@ export class DashboardAutosave {
         this.dirty = false;
         this.suspended = true;
         this.storageAvailable = true;
-        this.canDiscard = false;
         this.channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("reimbursement-drafts") : null;
         this.channel?.addEventListener("message", event => {
             if (event.data.ownerId === this.ownerId) this.checkOtherTab();
@@ -32,13 +31,13 @@ export class DashboardAutosave {
     }
 
     lock(locked) {
+        this.suspended = locked;
         // Inert blocks mouse, keyboard and drop controls without excluding form
         // values from the normal multipart POST when submission starts.
         this.fields.disabled = false;
         this.fields.inert = locked;
         document.getElementById("submit-all-btn").disabled = locked;
-        this.canDiscard = !locked && this.storageAvailable;
-        this.discard.disabled = !this.canDiscard;
+        this.discard.disabled = locked || !this.storageAvailable;
     }
 
     cancelTimers() {
@@ -49,7 +48,6 @@ export class DashboardAutosave {
 
     conflict(message = "This draft changed in another tab. Reload to continue.") {
         this.cancelTimers();
-        this.suspended = true;
         this.lock(true);
         this.refresh.hidden = false;
         this.show(message, true);
@@ -57,7 +55,6 @@ export class DashboardAutosave {
 
     storageFailed(error) {
         this.storageAvailable = false;
-        this.canDiscard = false;
         this.discard.disabled = true;
         this.cancelTimers();
         this.show("Autosave is unavailable. Keep this page open until you submit; recent changes may not be saved on this device.", true);
@@ -73,9 +70,7 @@ export class DashboardAutosave {
             this.draft = saved.draft;
         } catch (error) {
             this.storageFailed(error);
-            this.suspended = false;
             this.lock(false);
-            this.bindEvents();
             return;
         }
         let status;
@@ -83,7 +78,6 @@ export class DashboardAutosave {
             status = await getSubmissionStatus(this.ownerId, this.draft.draftId);
         } catch (error) {
             this.conflict(error.message);
-            this.bindEvents();
             return;
         }
         try {
@@ -96,7 +90,6 @@ export class DashboardAutosave {
             restoreDashboardDraft(this.draft.forms, saved.files, this.maxForms);
             if (status.status === "processing" || status.status === "needs_review") {
                 this.blockSubmission(status);
-                this.bindEvents();
                 return;
             }
             if (this.draft.state === "submitting") this.draft = await resumeDraft(this.draft);
@@ -105,7 +98,6 @@ export class DashboardAutosave {
         } catch (error) {
             if (error instanceof DraftConflict) {
                 this.conflict();
-                this.bindEvents();
                 return;
             }
             // Preserve an incompatible record and let the user enter a separate
@@ -114,9 +106,7 @@ export class DashboardAutosave {
             restoreDashboardDraft([], new Map(), this.maxForms);
             this.storageFailed(error);
         }
-        this.suspended = false;
         this.lock(false);
-        this.bindEvents();
     }
 
     blockSubmission(status) {
@@ -124,8 +114,7 @@ export class DashboardAutosave {
             this.conflict("This batch is still being processed. Your draft has been kept. Reload to check its status.");
         } else {
             this.conflict("This submission needs attention. Your draft has been kept. Check with finance before submitting again.");
-            this.canDiscard = this.storageAvailable;
-            this.discard.disabled = !this.canDiscard;
+            this.discard.disabled = !this.storageAvailable;
         }
     }
 
@@ -134,11 +123,12 @@ export class DashboardAutosave {
         this.dirty = true;
         this.show("Saving…");
         clearTimeout(this.debounce);
+        const save = () => this.flush().catch(error => this.handleSaveError(error));
         if (immediate) {
-            this.flush().catch(error => this.handleSaveError(error));
+            save();
         } else {
-            this.debounce = setTimeout(() => this.flush().catch(error => this.handleSaveError(error)), 500);
-            if (!this.maximumWait) this.maximumWait = setTimeout(() => this.flush().catch(error => this.handleSaveError(error)), 2000);
+            this.debounce = setTimeout(save, 500);
+            if (!this.maximumWait) this.maximumWait = setTimeout(save, 2000);
         }
     }
 
@@ -175,13 +165,12 @@ export class DashboardAutosave {
         await this.queue;
         try {
             const current = await readDraft(this.ownerId);
-            if (!current || current.draftId !== this.draft.draftId || current.revision !== this.draft.revision || current.state !== "active") this.conflict();
+            if (!isCurrentDraft(current, this.draft) || current.state !== "active") this.conflict();
         } catch (error) { this.storageFailed(error); }
     }
 
     async prepareSubmission() {
         if (this.suspended) return null;
-        this.suspended = true;
         this.lock(true);
         this.cancelTimers();
         try {
@@ -210,6 +199,23 @@ export class DashboardAutosave {
         }
     }
 
+    async discardDraft() {
+        if (this.discard.disabled) return;
+        if (!confirm("Discard this draft and its saved receipts? This does not cancel a submission already received by finance.")) return;
+        this.lock(true);
+        this.cancelTimers();
+        await this.queue;
+        try {
+            if (this.draft) {
+                await clearDraft(this.ownerId, this.draft.draftId, this.draft.revision);
+                notifyDraftChange(this.channel, this.draft);
+            }
+            window.location.assign("/dashboard");
+        } catch (error) {
+            this.conflict(error instanceof DraftConflict ? error.message : "Could not discard the saved draft. Reload to try again.");
+        }
+    }
+
     bindEvents() {
         this.form.addEventListener("input", event => {
             if (event.target.type !== "file") this.schedule();
@@ -218,26 +224,10 @@ export class DashboardAutosave {
             if (event.target.type !== "file") this.schedule(event.target.tagName === "SELECT");
         });
         document.addEventListener("draftchange", event => this.schedule(event.detail.immediate));
-        this.discard.addEventListener("click", async () => {
-            if (!this.canDiscard || !confirm("Discard this draft and its saved receipts? This does not cancel a submission already received by finance.")) return;
-            this.suspended = true;
-            this.lock(true);
-            this.cancelTimers();
-            await this.queue;
-            try {
-                if (this.draft) {
-                    await clearDraft(this.ownerId, this.draft.draftId, this.draft.revision);
-                    notifyDraftChange(this.channel, this.draft);
-                }
-                window.location.assign("/dashboard");
-            } catch (error) {
-                this.conflict(error instanceof DraftConflict ? error.message : "Could not discard the saved draft. Reload to try again.");
-            }
-        });
+        this.discard.addEventListener("click", () => this.discardDraft());
         window.addEventListener("pageshow", event => {
             if (event.persisted) {
                 this.lock(true);
-                this.suspended = true;
                 window.location.reload();
             }
         });
@@ -250,7 +240,6 @@ export class DashboardAutosave {
             link.addEventListener("click", async event => {
                 if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || this.suspended) return;
                 event.preventDefault();
-                this.suspended = true;
                 this.lock(true);
                 try { await this.flush(); } catch (error) { this.handleSaveError(error); }
                 window.location.assign(link.href);

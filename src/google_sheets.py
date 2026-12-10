@@ -1,8 +1,4 @@
-"""
-Google Sheets integration module for the Purchase Request Site.
-
-This module handles writing purchase request data to Google Sheets for logging and tracking.
-"""
+"""Append one summary row to Google Sheets for each submitted batch."""
 
 import logging
 from datetime import datetime
@@ -10,8 +6,6 @@ from typing import Any
 
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
-from pydantic import ValidationError
 
 from src.core.settings import get_settings
 from src.models.submissions import Invoice
@@ -19,16 +13,12 @@ from src.models.user_info import SubmissionUserInfo
 
 logger = logging.getLogger(__name__)
 
-# Google Sheets configuration
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 SHEETS_WRITE_RETRIES = 5
 
 
 class GoogleSheetsClient:
-    """Client for interacting with Google Sheets API"""
-
     def __init__(self):
-        """Initialize the Google Sheets client using environment variables"""
         settings = get_settings()
         self.sheet_id = settings.google_sheet_id
         self.sheet_tab_name = settings.sheet_tab_name
@@ -36,24 +26,16 @@ class GoogleSheetsClient:
         self.service: Any | None = None
 
     def _authenticate(self):
-        """Authenticate with Google Sheets API using environment variables"""
         if self.service:
             return True
         try:
-            service_account_info = get_settings().google_service_account_info
             credentials = Credentials.from_service_account_info(
-                service_account_info, scopes=SCOPES
+                get_settings().google_service_account_info, scopes=SCOPES
             )
             self.service = build(
                 "sheets", "v4", credentials=credentials, cache_discovery=False
             )
-            logger.info(
-                "Successfully authenticated with Google Sheets API using environment variables"
-            )
             return True
-        except (ValueError, ValidationError):
-            logger.exception("Environment variable error")
-            return False
         except Exception:
             logger.exception("Failed to authenticate with Google Sheets API")
             return False
@@ -81,61 +63,33 @@ class GoogleSheetsClient:
         forms: list[Invoice],
         drive_folder_url: str = "",
     ) -> bool:
-        """
-        Log purchase request session data to Google Sheets (one row per session)
-
-        Args:
-            user_info: User information
-            forms: List of submitted invoices
-            drive_folder_url: Google Drive folder URL for easy access
-
-        Returns:
-            bool: True if successful, False otherwise
-        """
-        if not self.service and not self._authenticate():
-            return False
-
         try:
-            # Prepare data for sheets - one row per session
-            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-            total_amount = sum(form.total_cad_amount for form in forms)
-
-            # Create single row with user session information
+            if not self._authenticate():
+                return False
+            total = sum(form.total_cad_amount for form in forms)
             row = [
-                timestamp,
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 user_info.name,
-                user_info.email,  # Mac Email
+                user_info.email,
                 user_info.address,
-                user_info.e_transfer_email,  # Email Address
+                user_info.e_transfer_email,
                 user_info.team,
-                f"${total_amount:.2f}",  # Total Amount (formatted as currency)
-                drive_folder_url,  # Google Drive folder link
+                f"${total:.2f}",
+                drive_folder_url,
             ]
-
-            # Write to the sheet
-            range_name = f"{self.sheet_tab_name}!A:H"  # 8 columns: Timestamp, Name, Mac Email, Address, Email Address, Team, Total Amount, Drive Link
-            body = {
-                "values": [row]  # Single row
-            }
-
-            result = self._append_row_with_retries(range_name, body)
-
+            result = self._append_row_with_retries(
+                f"{self.sheet_tab_name}!A:H", {"values": [row]}
+            )
             updated_rows = result.get("updates", {}).get("updatedRows", 0)
             logger.info(
-                f"Session data logged to Google Sheets. Updated {updated_rows} row(s), Total Amount: ${total_amount:.2f}"
+                "Logged %s row(s) to Google Sheets for $%.2f", updated_rows, total
             )
             return updated_rows == 1
-
-        except HttpError:
-            logger.exception("HTTP error logging session data")
-            return False
         except Exception:
-            logger.exception("Error logging session data")
+            logger.exception("Could not log purchase request to Google Sheets")
             return False
 
     def close(self):
-        """Close the Google Sheets client"""
         if self.service is not None:
             self.service.close()
         self.service = None

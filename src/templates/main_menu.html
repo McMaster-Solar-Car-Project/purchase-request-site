@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_components.html" import notice %}
+{% from "_components.html" import notice, profile_warning %}
 
 {% block body_class %}app-page main-menu-page{% endblock %}
 
@@ -10,22 +10,17 @@
             <p class="eyebrow">Purchase Request</p>
             <h1>Purchase Request Home</h1>
             <div class="main-menu-user">
-                <span>{{ user_name }}</span>
-                <span class="requester-email">{{ user_email }}</span>
+                <span>{{ user.name }}</span>
+                <span class="requester-email">{{ user.email }}</span>
             </div>
         </div>
 
         <a href="/logout" class="button button--danger main-menu-logout">Logout</a>
     </header>
 
-    {{ notice(success_message, "success") }}
+    {% if profile_updated and profile_is_complete %}{{ notice("Your profile has been updated successfully.", "success") }}{% endif %}
 
-    {% if profile_warning_message %}
-    <div class="notice notice--warning">
-        {{ profile_warning_message }}
-        <a href="/edit-profile">Edit Information</a>
-    </div>
-    {% endif %}
+    {% if not profile_is_complete %}{{ profile_warning() }}{% endif %}
 
     <nav class="main-menu-actions" aria-label="Main navigation">
         <a href="/dashboard" class="app-card main-menu-action main-menu-action--primary">
