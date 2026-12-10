@@ -7,7 +7,7 @@ from fastapi.exceptions import HTTPException
 from sqlalchemy.orm import Session
 
 from src.db.schema import get_db
-from src.models.user_service import get_user_by_email, is_user_profile_complete
+from src.models.user_service import get_profile_summary, is_user_profile_complete
 from src.routers.utils import get_authenticated_user_email, templates
 
 logger = logging.getLogger(__name__)
@@ -23,32 +23,18 @@ def home(
     authenticated_email: str = Depends(get_authenticated_user_email),
 ):
     """Display the authenticated post-login main menu."""
-    user = get_user_by_email(db, authenticated_email)
+    user = get_profile_summary(db, authenticated_email)
     if not user:
         logger.error(f"User not found in database: {authenticated_email}")
         raise HTTPException(status_code=404, detail="User not found")
-
-    profile_is_complete = is_user_profile_complete(user)
-    profile_warning_message = None
-    success_message = None
-    if not profile_is_complete:
-        profile_warning_message = (
-            "Your profile is incomplete. Update your information before "
-            "starting a purchase request."
-        )
-    elif updated:
-        success_message = "Your profile has been updated successfully."
 
     return templates.TemplateResponse(
         request=request,
         name="main_menu.html",
         context={
-            "request": request,
             "title": "Home - Purchase Request Site",
-            "user_name": user.name,
-            "user_email": user.email,
-            "profile_is_complete": profile_is_complete,
-            "profile_warning_message": profile_warning_message,
-            "success_message": success_message,
+            "user": user,
+            "profile_is_complete": is_user_profile_complete(user),
+            "profile_updated": updated,
         },
     )

@@ -302,6 +302,27 @@ def test_create_purchase_request_populates_receipt25_and_removes_unused_sheets(
     assert signature_calls == [("Receipt25", "B68", 280, 70)]
 
 
+def test_filtering_receipt_tabs_preserves_sheet_local_print_areas(tmp_path) -> None:
+    template = tmp_path / "template.xlsx"
+    report = tmp_path / "report.xlsx"
+    wb = Workbook()
+    wb.active.title = "Receipt1"
+    wb.active.print_area = "B1:F10"
+    wb.create_sheet("Receipt25").print_area = "A2:G70"
+    wb.save(template)
+    wb.close()
+
+    with data_processing._template_workbook(template, report, {"Receipt25"}):
+        pass
+
+    result = load_workbook(report)
+    try:
+        assert result.sheetnames == ["Receipt25"]
+        assert result["Receipt25"].print_area == "'Receipt25'!$A$2:$G$70"
+    finally:
+        result.close()
+
+
 @pytest.mark.parametrize(
     ("form_count", "expected_hidden_start"),
     [

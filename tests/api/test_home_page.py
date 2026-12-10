@@ -44,11 +44,11 @@ def test_home_page_renders_main_menu(monkeypatch) -> None:
 
     user = FakeUser()
 
-    def fake_get_user_by_email(_db: DummyDb, email: str) -> FakeUser | None:
+    def fake_get_profile_summary(_db: DummyDb, email: str) -> FakeUser | None:
         assert email == user.email
         return user
 
-    monkeypatch.setattr(home_module, "get_user_by_email", fake_get_user_by_email)
+    monkeypatch.setattr(home_module, "get_profile_summary", fake_get_profile_summary)
     monkeypatch.setattr(home_module, "is_user_profile_complete", lambda _user: True)
 
     client = TestClient(_make_app(), follow_redirects=False)
@@ -71,7 +71,7 @@ def test_home_page_renders_profile_update_success(monkeypatch) -> None:
 
     monkeypatch.setattr(
         home_module,
-        "get_user_by_email",
+        "get_profile_summary",
         lambda _db, _email: FakeUser(),
     )
     monkeypatch.setattr(home_module, "is_user_profile_complete", lambda _user: True)
@@ -88,7 +88,7 @@ def test_home_page_warns_when_profile_is_incomplete(monkeypatch) -> None:
 
     monkeypatch.setattr(
         home_module,
-        "get_user_by_email",
+        "get_profile_summary",
         lambda _db, _email: FakeUser(),
     )
     monkeypatch.setattr(home_module, "is_user_profile_complete", lambda _user: False)

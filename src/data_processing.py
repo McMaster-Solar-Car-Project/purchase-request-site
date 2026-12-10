@@ -1,13 +1,12 @@
 import logging
 import re
-import shutil
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime
-from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.reader.excel import ExcelReader
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -31,30 +30,60 @@ def _report_name_component(name: str) -> str:
     return "".join(word.capitalize() for word in words) or "User"
 
 
-def _excel_number(value: Decimal) -> float:
-    return float(value)
+def _report_filename(report: str, name: str, now: datetime) -> str:
+    return f"{now:%B}{now.day}-{now:%Y}-{report}-{_report_name_component(name)}.xlsx"
+
+
+class _ReceiptTemplateReader(ExcelReader):
+    def __init__(self, path: str | Path, receipt_names: set[str]):
+        super().__init__(path)
+        self.receipt_names = receipt_names
+
+    def read_worksheets(self) -> None:
+        # Print areas and other sheet-local names refer to the original tab indices.
+        # When present, let openpyxl bind them before dropping any unused tabs.
+        if not self.parser.defined_names:
+            self.parser.sheets = [
+                sheet
+                for sheet, rel in self.parser.find_sheets()
+                if sheet.name in self.receipt_names or rel.Type.endswith("/chartsheet")
+            ]
+        super().read_worksheets()
+
+    def load(self) -> Workbook:
+        try:
+            self.read()
+        finally:
+            self.archive.close()
+        for ws in self.wb.worksheets:
+            if ws.title not in self.receipt_names:
+                self.wb.remove(ws)
+        return self.wb
 
 
 @contextmanager
-def _copied_template_workbook(
-    template_path: str | Path, output_path: str | Path
+def _template_workbook(
+    template_path: str | Path,
+    output_path: str | Path,
+    receipt_names: set[str] | None = None,
 ) -> Generator[Workbook]:
-    """Yield a workbook copied from a template, cleaning up partial output on failure."""
-    wb = None
-    try:
-        shutil.copy2(template_path, output_path)
-        wb = load_workbook(output_path)
-        yield wb
-        wb.save(output_path)
-    except Exception:
+    """Load a fresh template and remove partial output if generation fails."""
+    if receipt_names is None:
+        workbook = load_workbook(template_path)
+    else:
+        workbook = _ReceiptTemplateReader(template_path, receipt_names).load()
+    with closing(workbook):
         try:
-            Path(output_path).unlink(missing_ok=True)
-        except OSError as e:
-            logger.warning(f"Failed to remove partial output {output_path}: {e}")
-        raise
-    finally:
-        if wb is not None:
-            wb.close()
+            yield workbook
+            workbook.save(output_path)
+        except Exception:
+            try:
+                Path(output_path).unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning(
+                    "Failed to remove partial output %s: %s", output_path, exc
+                )
+            raise
 
 
 def _hide_unused_rows(
@@ -64,11 +93,12 @@ def _hide_unused_rows(
     start_row: int,
     end_row: int,
     min_visible_rows: int,
-    overflow_message: str,
 ) -> None:
     available_rows = end_row - start_row + 1
     if used_count > available_rows:
-        raise ValueError(overflow_message)
+        raise ValueError(
+            f"{ws.title} has {used_count} entries but only {available_rows} rows"
+        )
 
     first_hidden_row = start_row + max(min_visible_rows, used_count)
     for row in range(start_row, end_row + 1):
@@ -82,18 +112,13 @@ def create_expense_report(
 ) -> bool:
     """Copy the expense report template to the session folder and populate with user data."""
     template_path = "src/excel_templates/expense_report_template.xlsx"
-    if not Path(template_path).exists():
-        logger.error(f"Expense report template not found: {template_path}")
-        return False
-
     now = datetime.now()
-    day = now.strftime("%d").lstrip("0")
-    pascal_name = _report_name_component(user_info.name)
-    output_filename = f"{now.strftime('%B')}{day}-{now.strftime('%Y')}-ExpenseReport-{pascal_name}.xlsx"
-    output_path = f"{session_folder}/{output_filename}"
+    output_path = Path(session_folder) / _report_filename(
+        "ExpenseReport", user_info.name, now
+    )
 
     try:
-        with _copied_template_workbook(template_path, output_path) as wb:
+        with _template_workbook(template_path, output_path) as wb:
             ws = wb.active
             ws["C2"] = user_info.name
             ws["F2"] = now.strftime("%Y-%m-%d")
@@ -107,10 +132,6 @@ def create_expense_report(
                 start_row=EXPENSE_REPORT_START_ROW,
                 end_row=EXPENSE_REPORT_END_ROW,
                 min_visible_rows=EXPENSE_REPORT_MIN_ROWS,
-                overflow_message=(
-                    f"Expense report has {len(submitted_forms)} invoices, "
-                    "but the template does not have enough rows"
-                ),
             )
 
             if not insert_signature_at_cell(ws, session_folder, "A34", 200, 60):
@@ -126,30 +147,21 @@ def populate_expense_rows_from_submitted_forms(
     ws: Worksheet, submitted_forms: list[Invoice]
 ) -> None:
     """Populate expense report rows from submitted form data."""
-    for i, form in enumerate(submitted_forms):
-        row = EXPENSE_REPORT_START_ROW + i
+    for row, form in enumerate(submitted_forms, start=EXPENSE_REPORT_START_ROW):
         ws[f"B{row}"] = form.purchase_date
         ws[f"B{row}"].number_format = "yyyy-mm-dd"
         ws[f"C{row}"] = form.vendor_name
 
         if not form.is_usd:
-            ws[f"F{row}"] = _excel_number(form.subtotal_amount - form.discount_amount)
-            ws[f"G{row}"] = _excel_number(form.total_cad_amount)
-            ws[f"H{row}"] = _excel_number(form.hst_gst_amount)
+            ws[f"F{row}"] = float(form.subtotal_amount - form.discount_amount)
+            ws[f"G{row}"] = float(form.total_cad_amount)
+            ws[f"H{row}"] = float(form.hst_gst_amount)
         else:
-            ws[f"D{row}"] = _excel_number(form.us_total)
-            ws[f"E{row}"] = _excel_number(form.exchange_rate)
-            ws[f"F{row}"] = _excel_number(form.total_cad_amount)
-            ws[f"G{row}"] = _excel_number(form.total_cad_amount)
+            ws[f"D{row}"] = float(form.us_total)
+            ws[f"E{row}"] = float(form.exchange_rate)
+            ws[f"F{row}"] = float(form.total_cad_amount)
+            ws[f"G{row}"] = float(form.total_cad_amount)
             ws[f"H{row}"] = 0
-
-
-def _delete_unused_receipt_sheets(wb, submitted_forms: list[Invoice]) -> None:
-    submitted_sheet_names = {f"Receipt{form.form_number}" for form in submitted_forms}
-
-    for ws in list(wb.worksheets):
-        if ws.title not in submitted_sheet_names:
-            wb.remove(ws)
 
 
 def create_purchase_request(
@@ -159,27 +171,12 @@ def create_purchase_request(
 ) -> str:
     """Create Purchase Request using a template with one tab per submitted form."""
     template_path = "src/excel_templates/purchase_request_template.xlsx"
-    if not Path(template_path).exists():
-        raise FileNotFoundError(f"Template file not found: {template_path}")
-
-    now = datetime.now()
-    day = now.strftime("%d").lstrip("0")
-    pascal_name = _report_name_component(user_info.name)
-    output_filename = f"{now.strftime('%B')}{day}-{now.strftime('%Y')}-PurchaseRequest-{pascal_name}.xlsx"
-    output_path = f"{session_folder}/{output_filename}"
-    with _copied_template_workbook(template_path, output_path) as wb:
-        _delete_unused_receipt_sheets(wb, submitted_forms)
-
-        for ws in wb.worksheets:
-            _hide_unused_rows(
-                ws,
-                0,
-                start_row=EXCEL_ITEM_START_ROW,
-                end_row=EXCEL_ITEM_END_ROW,
-                min_visible_rows=MIN_EXCEL_ITEM_ROWS,
-                overflow_message="Purchase request template does not have enough rows",
-            )
-
+    output_filename = _report_filename(
+        "PurchaseRequest", user_info.name, datetime.now()
+    )
+    output_path = Path(session_folder) / output_filename
+    receipt_names = {f"Receipt{form.form_number}" for form in submitted_forms}
+    with _template_workbook(template_path, output_path, receipt_names) as wb:
         for form in submitted_forms:
             tab_name = f"Receipt{form.form_number}"
 
@@ -193,11 +190,6 @@ def create_purchase_request(
                 start_row=EXCEL_ITEM_START_ROW,
                 end_row=EXCEL_ITEM_END_ROW,
                 min_visible_rows=MIN_EXCEL_ITEM_ROWS,
-                overflow_message=(
-                    f"Form {form.form_number} has {len(form.items)} items, "
-                    f"but the template supports at most "
-                    f"{EXCEL_ITEM_END_ROW - EXCEL_ITEM_START_ROW + 1}"
-                ),
             )
 
             ws["B1"] = form.purchase_date
@@ -209,29 +201,23 @@ def create_purchase_request(
             ws["B7"] = form.vendor_name
             ws["B67"] = user_info.address
 
-            for i, item in enumerate(form.items):
-                row = EXCEL_ITEM_START_ROW + i
+            for row, item in enumerate(form.items, start=EXCEL_ITEM_START_ROW):
                 ws[f"B{row}"] = item.name
                 ws[f"C{row}"] = item.usage
                 ws[f"D{row}"] = item.quantity
-                ws[f"E{row}"] = _excel_number(item.unit_price)
-                ws[f"F{row}"] = _excel_number(item.total)
-
-            ws["F59"] = _excel_number(
-                form.us_subtotal
-                if form.is_usd
-                else form.subtotal_amount - form.discount_amount
-            )
-            ws["F60"] = _excel_number(
-                form.us_additional_fees if form.is_usd else form.hst_gst_amount
-            )
-            ws["F61"] = _excel_number(
-                form.us_total if form.is_usd else form.shipping_amount
-            )
-            ws["F62"] = _excel_number(form.total_cad_amount)
+                ws[f"E{row}"] = float(item.unit_price)
+                ws[f"F{row}"] = float(item.total)
 
             if form.is_usd:
-                ws["D7"] = _excel_number(round(form.exchange_rate, 4))
+                ws["D7"] = float(round(form.exchange_rate, 4))
+                ws["F59"] = float(form.us_subtotal)
+                ws["F60"] = float(form.us_additional_fees)
+                ws["F61"] = float(form.us_total)
+            else:
+                ws["F59"] = float(form.subtotal_amount - form.discount_amount)
+                ws["F60"] = float(form.hst_gst_amount)
+                ws["F61"] = float(form.shipping_amount)
+            ws["F62"] = float(form.total_cad_amount)
 
             if not insert_signature_at_cell(ws, session_folder, "B68", 280, 70):
                 raise ValueError(f"Could not sign {tab_name}")

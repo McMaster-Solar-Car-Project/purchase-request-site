@@ -16,6 +16,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from src.core.settings import get_settings
 
 logger = logging.getLogger(__name__)
+PNG_HEADER = b"\x89PNG\r\n\x1a\n"
+PDF_HEADER = b"%PDF-"
 
 
 def _normalize_postgres_url(url: str) -> str:
@@ -75,13 +77,11 @@ class User(Base):
 
     @property
     def has_valid_signature(self) -> bool:
-        return bool(self.signature_data) and self.signature_data.startswith(
-            b"\x89PNG\r\n\x1a\n"
-        )
+        return bool(self.signature_data) and self.signature_data.startswith(PNG_HEADER)
 
     @property
     def has_valid_void_cheque(self) -> bool:
-        return bool(self.void_cheque) and self.void_cheque.startswith(b"%PDF-")
+        return bool(self.void_cheque) and self.void_cheque.startswith(PDF_HEADER)
 
     def __repr__(self) -> str:
         return f"<User(id={self.id}, name='{self.name}', email='{self.email}')>"

@@ -1,7 +1,7 @@
 const selections = new WeakMap();
 
-function fileInputs(form) {
-    return Array.from(form.querySelectorAll('input[type="file"]'));
+function fileInputs(container) {
+    return Array.from(container.querySelectorAll('input[type="file"]'));
 }
 
 function totalBytes(inputs) {
@@ -82,8 +82,8 @@ function selectFiles(input, files) {
     document.dispatchEvent(new CustomEvent("draftchange", { detail: { immediate: true } }));
 }
 
-export function initializeUploads(form) {
-    for (const input of fileInputs(form)) {
+export function initializeUploads(container) {
+    for (const input of fileInputs(container)) {
         const area = input.closest(".upload-zone");
         input.addEventListener("change", () => selectFiles(input, input.files));
         area.addEventListener("dragover", event => {

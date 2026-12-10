@@ -4,7 +4,6 @@
 {% block body_class %}app-page form-page{% endblock %}
 
 {% block body %}
-{% set has_saved_void_cheque = has_void_cheque if has_void_cheque is defined else void_cheque_data_url %}
 <main class="app-shell narrow-shell">
     <header class="page-header">
         <div>
@@ -22,40 +21,35 @@
         <div class="form-grid">
             <div class="field">
                 <label for="name" class="field-label">Full Name <span class="required-mark">*</span></label>
-                <input type="text" id="name" name="name" value="{{ user.name if user else '' }}" required class="field-control">
+                <input type="text" id="name" name="name" value="{{ user.name }}" required class="field-control">
             </div>
 
             <div class="field">
                 <label for="email" class="field-label">McMaster Email <span class="required-mark">*</span></label>
-                <input type="email" id="email" name="email" value="{{ user.email if user else '' }}" required class="field-control">
+                <input type="email" id="email" name="email" value="{{ user.email }}" required class="field-control">
             </div>
 
             <div class="field">
                 <label for="personal_email" class="field-label">Personal/E-Transfer Email <span class="required-mark">*</span></label>
-                <input type="email" id="personal_email" name="personal_email" value="{{ user.personal_email if user else '' }}" required class="field-control">
+                <input type="email" id="personal_email" name="personal_email" value="{{ user.personal_email }}" required class="field-control">
             </div>
 
             <div class="field">
                 <label for="team" class="field-label">Team <span class="required-mark">*</span></label>
                 <select id="team" name="team" required class="field-control">
                     <option value="">Select your team</option>
-                    <option value="Aeroshell" {% if user and user.team=='Aeroshell' %}selected{% endif %}>Aeroshell</option>
-                    <option value="Battery" {% if user and user.team=='Battery' %}selected{% endif %}>Battery</option>
-                    <option value="Chassis" {% if user and user.team=='Chassis' %}selected{% endif %}>Chassis</option>
-                    <option value="Data Acquisition" {% if user and user.team=='Data Acquisition' %}selected{% endif %}>Data Acquisition</option>
-                    <option value="Firmware" {% if user and user.team=='Firmware' %}selected{% endif %}>Firmware</option>
-                    <option value="Management" {% if user and user.team=='Management' %}selected{% endif %}>Management</option>
-                    <option value="Media" {% if user and user.team=='Media' %}selected{% endif %}>Media</option>
-                    <option value="Power Management Systems" {% if user and user.team=='Power Management Systems' %}selected{% endif %}>Power Management Systems</option>
-                    <option value="Solar Cells" {% if user and user.team=='Solar Cells' %}selected{% endif %}>Solar Cells</option>
-                    <option value="Strategies" {% if user and user.team=='Strategies' %}selected{% endif %}>Strategies</option>
-                    <option value="Suspension" {% if user and user.team=='Suspension' %}selected{% endif %}>Suspension</option>
+                    {% for team in [
+                        "Aeroshell", "Battery", "Chassis", "Data Acquisition", "Firmware", "Management",
+                        "Media", "Power Management Systems", "Solar Cells", "Strategies", "Suspension"
+                    ] %}
+                    <option value="{{ team }}" {% if user.team == team %}selected{% endif %}>{{ team }}</option>
+                    {% endfor %}
                 </select>
             </div>
 
             <div class="field field--full">
                 <label for="address" class="field-label">Address <span class="required-mark">*</span></label>
-                <textarea id="address" name="address" rows="1" placeholder="123 Main St, Hamilton, ON A1A 1A1, Canada" required class="field-control text-area">{{ user.address if user else '' }}</textarea>
+                <textarea id="address" name="address" rows="1" placeholder="123 Main St, Hamilton, ON A1A 1A1, Canada" required class="field-control text-area">{{ user.address }}</textarea>
                 <small class="field-help address-help">Include street #, street name, city, province, postal code, and country.</small>
             </div>
         </div>
@@ -82,13 +76,13 @@
             <div class="document-panel">
                 <label for="void_cheque" class="field-label">Void Cheque <span class="required-mark">*</span></label>
                 <div class="profile-upload-zone">
-                    <input type="file" id="void_cheque" name="void_cheque" accept=".pdf,application/pdf" {% if not has_saved_void_cheque %}required{% endif %} data-filename-id="void-cheque-name" class="file-input-overlay"
+                    <input type="file" id="void_cheque" name="void_cheque" accept=".pdf,application/pdf" {% if not has_void_cheque %}required{% endif %} data-filename-id="void-cheque-name" class="file-input-overlay"
                            data-max-bytes="{{ max_cheque_bytes }}" data-limit="{{ cheque_limit }}" aria-describedby="cheque-help void-cheque-name">
                     <span>Upload void cheque</span>
                     <small id="cheque-help">PDF. Up to {{ cheque_limit }}.</small>
                 </div>
                 <div id="void-cheque-name" class="file-name" aria-live="polite"></div>
-                {% if has_saved_void_cheque %}
+                {% if has_void_cheque %}
                 <p class="muted-copy">A void cheque is on file. Leave this blank to keep it.</p>
                 {% else %}
                 <p class="muted-copy">No void cheque uploaded yet.</p>

@@ -531,11 +531,13 @@ def test_dashboard_uses_session_email_not_query_email(monkeypatch) -> None:
         update={"minimum_total_cad_amount": Decimal("125.50")}
     )
 
-    def fake_get_user_by_email(_db: Any, email: str):
+    def fake_get_profile_summary(_db: Any, email: str):
         queried_emails.append(email)
         return user
 
-    monkeypatch.setattr(dashboard_module, "get_user_by_email", fake_get_user_by_email)
+    monkeypatch.setattr(
+        dashboard_module, "get_profile_summary", fake_get_profile_summary
+    )
     monkeypatch.setattr(dashboard_module, "get_settings", lambda: settings)
 
     client = _make_test_client(session_email="session@example.com")
@@ -548,7 +550,7 @@ def test_dashboard_uses_session_email_not_query_email(monkeypatch) -> None:
     assert 'href="/edit-profile"' not in response.text
     assert 'href="/submissions"' not in response.text
     assert "at least $125.50" in response.text
-    assert 'id="minimum-total-cad-cents" value="12550"' in response.text
+    assert 'data-minimum-total-cents="12550"' in response.text
 
 
 def test_edit_profile_uses_session_email_not_query_email(monkeypatch) -> None:
@@ -820,11 +822,13 @@ def test_dashboard_shows_configured_upload_limits(monkeypatch, error, expected):
     settings = dashboard.get_settings().model_copy(
         update={"max_upload_file_bytes": 8192, "max_submission_upload_bytes": 18432}
     )
-    monkeypatch.setattr(dashboard, "get_user_by_email", lambda *_: _make_user())
+    monkeypatch.setattr(dashboard, "get_profile_summary", lambda *_: _make_user())
     monkeypatch.setattr(dashboard, "get_settings", lambda: settings)
     html = _make_test_client().get(f"/dashboard?error={error}").text
     assert expected in html
-    assert html.count("Up to 8 KiB per file.") == 50
+    assert 'data-max-file-bytes="8192"' in html
+    assert 'data-max-batch-bytes="18432"' in html
+    assert html.count("Up to 8 KiB per file.") == 2
 
 
 def test_usd_documents_have_distinct_paths_and_accept_exact_limits(

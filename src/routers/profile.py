@@ -32,8 +32,6 @@ def edit_profile_get(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # Convert signature to data URL for display
-    signature_data_url = get_user_signature_as_data_url(user)
     settings = get_settings()
     signature_limit = format_upload_size(settings.max_signature_upload_bytes)
     cheque_limit = format_upload_size(settings.max_void_cheque_upload_bytes)
@@ -45,10 +43,9 @@ def edit_profile_get(
         request=request,
         name="edit_profile.html",
         context={
-            "request": request,
             "title": "Edit Profile - Purchase Request Site",
             "user": user,
-            "signature_data_url": signature_data_url,
+            "signature_data_url": get_user_signature_as_data_url(user),
             "has_void_cheque": user.has_valid_void_cheque,
             "max_signature_bytes": settings.max_signature_upload_bytes,
             "max_cheque_bytes": settings.max_void_cheque_upload_bytes,
@@ -78,7 +75,7 @@ def edit_profile_post(
         raise HTTPException(status_code=404, detail="User not found")
 
     try:
-        result = update_user_profile(
+        update_user_profile(
             user,
             name=name,
             email=email,
@@ -89,24 +86,20 @@ def edit_profile_post(
             void_cheque=void_cheque,
         )
 
+        updated_email = user.email
         db.commit()
-        request.session["user_email"] = result.user_email
+        request.session["user_email"] = updated_email
 
         return RedirectResponse(url="/home?updated=true", status_code=303)
 
     except ProfileUploadSizeError as exc:
-        db.rollback()
-        return RedirectResponse(
-            f"/edit-profile?error={exc.field}_too_large", status_code=303
-        )
+        error = f"{exc.field}_too_large"
     except ValueError as exc:
         logger.warning(f"Profile update rejected for {authenticated_email}: {exc}")
-        db.rollback()
+        error = "update_failed"
     except Exception:
         logger.exception(f"Error updating profile for {authenticated_email}")
-        db.rollback()
+        error = "update_failed"
 
-    return RedirectResponse(
-        url="/edit-profile?error=update_failed",
-        status_code=303,
-    )
+    db.rollback()
+    return RedirectResponse(f"/edit-profile?error={error}", status_code=303)

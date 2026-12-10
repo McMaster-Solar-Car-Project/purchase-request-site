@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% from "_components.html" import notice %}
-{% from "_invoice_form.html" import invoice_form, item_row %}
+{% from "_components.html" import notice, profile_warning %}
+{% from "_invoice_form.html" import invoice_card, invoice_fields, item_row %}
 
 {% block body_class %}app-page dashboard-page{% endblock %}
 
@@ -18,37 +18,32 @@
         </div>
     </header>
 
-    {{ notice(success_message, "success", "dashboard-success-message") }}
+    {% if profile_updated %}{{ notice("Your profile has been updated successfully.", "success", "dashboard-success-message") }}{% endif %}
     {{ notice(error_message, "error", "error-message") }}
 
-    {% if profile_warning_message %}
-    <div class="notice profile-warning-message notice--warning">
-        {{ profile_warning_message }}
-        <a href="/edit-profile">Edit Information</a>
-    </div>
-    {% endif %}
+    {% if not profile_is_complete %}{{ profile_warning("profile-warning-message") }}{% endif %}
 
     <div class="dashboard-grid">
         <aside class="profile-panel user-info">
             <div class="profile-panel__top">
                 <p class="panel-kicker">Requester</p>
-                <h2>{{ name }}</h2>
+                <h2>{{ user.name }}</h2>
                 <div class="requester-details">
                     <p class="meta-row">
                         <span>Team</span>
-                        {{ team }}
+                        {{ user.team }}
                     </p>
                     <p class="meta-row requester-email">
                         <span>McMaster Email</span>
-                        {{ email }}
+                        {{ user.email }}
                     </p>
                     <p class="meta-row requester-email">
                         <span>Personal Email</span>
-                        {{ e_transfer_email }}
+                        {{ user.personal_email }}
                     </p>
                     <p class="meta-row requester-address">
                         <span>Address</span>
-                        {{ address }}
+                        {{ user.address }}
                     </p>
                 </div>
             </div>
@@ -69,15 +64,12 @@
                 <a href="/edit-profile" class="button button--primary">Edit Information</a>
             </div>
             {% else %}
-            <form method="POST" action="/submit-all-requests" enctype="multipart/form-data" data-draft-owner="{{ draft_owner_id }}"
+            <form method="POST" action="/submit-all-requests" enctype="multipart/form-data" data-draft-owner="{{ user.id }}"
+                  data-max-items="{{ max_items_per_form }}" data-max-forms="{{ max_forms }}" data-minimum-total-cents="{{ minimum_total_cad_cents }}"
                   data-max-file-bytes="{{ max_file_bytes }}" data-max-batch-bytes="{{ max_batch_bytes }}"
                   data-file-limit="{{ file_limit }}" data-batch-limit="{{ batch_limit }}">
                 <input type="hidden" name="draft_id" id="draft-id" value="">
-                <input type="hidden" name="draft_owner_id" value="{{ draft_owner_id }}">
-                <input type="hidden" id="profile-is-complete" value="{{ 'true' if profile_is_complete else 'false' }}">
-                <input type="hidden" id="max-items-per-form" value="{{ max_items_per_form }}">
-                <input type="hidden" id="max-forms" value="{{ max_forms }}">
-                <input type="hidden" id="minimum-total-cad-cents" value="{{ minimum_total_cad_cents }}">
+                <input type="hidden" name="draft_owner_id" value="{{ user.id }}">
 
                 <div class="draft-toolbar">
                     <p id="draft-status" class="notice" role="status" aria-live="polite">Loading saved draft…</p>
@@ -85,25 +77,25 @@
                     <button type="button" id="discard-draft" class="button button--secondary" disabled>Discard draft</button>
                 </div>
                 <fieldset id="draft-fields" class="draft-fields" disabled inert>
-                <div class="section-heading">
-                    <div>
-                        <p class="section-kicker">Batch Entry</p>
-                        <h2>Your Purchase Request Forms</h2>
+                    <div class="section-heading">
+                        <div>
+                            <p class="section-kicker">Batch Entry</p>
+                            <h2>Your Purchase Request Forms</h2>
+                        </div>
+                        <p class="dashboard-help">Leave unused invoices blank. Receipts and proofs of payment can total up to {{ batch_limit }} per batch.</p>
                     </div>
-                    <p class="dashboard-help">Leave unused invoices blank. Receipts and proofs of payment can total up to {{ batch_limit }} per batch.</p>
-                </div>
 
-                <div class="forms-container forms-stack">
-                    {% for form_num in range(1, max_forms + 1) %}
-                    {{ invoice_form(form_num, max_items_per_form, file_limit) }}
-                    {% endfor %}
-                </div>
+                    <div class="forms-container forms-stack">
+                        {% for form_num in range(1, max_forms + 1) %}
+                        {{ invoice_card(form_num) }}
+                        {% endfor %}
+                    </div>
 
-                <div class="dashboard-actions">
-                    <button type="submit" id="submit-all-btn" class="button button--primary btn btn-large">
-                        Submit All Purchase Requests
-                    </button>
-                </div>
+                    <div class="dashboard-actions">
+                        <button type="submit" id="submit-all-btn" class="button button--primary btn btn-large">
+                            Submit All Purchase Requests
+                        </button>
+                    </div>
                 </fieldset>
             </form>
             {% endif %}
@@ -112,6 +104,9 @@
 </div>
 
 {% if profile_is_complete %}
+<template id="invoice-fields-template">
+    {{ invoice_fields("__FORM__", max_items_per_form, file_limit) }}
+</template>
 <template id="item-row-template">
     {{ item_row("__FORM__", "__ITEM__") }}
 </template>
