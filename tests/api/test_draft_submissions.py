@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -78,6 +79,26 @@ def test_dashboard_uses_versioned_assets_instead_of_cached_legacy_urls(draft_app
     assert f'src="{STATIC_ASSET_PREFIX}/js/dashboard.js"' in page.text
     assert f'href="{STATIC_ASSET_PREFIX}/css/output.css"' in page.text
     assert 'src="/static/js/dashboard.js"' not in page.text
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("signature_data", None),
+        ("signature_data", b"\x89PNG"),
+        ("void_cheque", b""),
+        ("void_cheque", b"prefix%PDF-"),
+    ],
+)
+def test_dashboard_requires_valid_stored_document_headers(draft_app, column, value):
+    client, sessions = draft_app
+    with sessions() as db:
+        setattr(db.get(User, 1), column, value)
+        db.commit()
+    client.get("/test-login/1")
+    page = client.get("/dashboard")
+    assert "Complete your profile first" in page.text
+    assert 'id="draft-fields"' not in page.text
 
 
 def test_status_requires_login_and_does_not_expose_other_accounts(draft_app):
@@ -277,46 +298,65 @@ def test_concurrent_claims_allow_only_one_submission(draft_app):
 
 
 @pytest.mark.parametrize(
-    "failed_output", [None, "report", "expense", "drive", "sheets"]
+    ("failed_output", "expected_status"),
+    [
+        (None, "succeeded"),
+        ("report", "rejected"),
+        ("expense", "rejected"),
+        ("drive", "needs_review"),
+        ("sheets", "needs_review"),
+        ("sheets_close", "succeeded"),
+    ],
 )
 def test_workflow_confirms_success_only_after_every_output(
-    monkeypatch, tmp_path, failed_output
+    draft_app, monkeypatch, tmp_path, failed_output, expected_status
 ):
-    import asyncio
-
     from src.services import submission_workflow as workflow
 
-    async def outputs(_user_info, _forms, _session_folder):
-        return workflow.SubmissionOutputResult(
-            purchase_request_filename="report.xlsx"
-            if failed_output != "report"
-            else "",
-            expense_report_success=failed_output != "expense",
-            drive_upload_success=failed_output != "drive",
-            sheets_log_success=failed_output != "sheets",
-            drive_folder_id="test-folder",
-        )
-
-    monkeypatch.setattr(workflow, "_run_submission_outputs", outputs)
-    user = User(
-        name="Test",
-        email="user@example.com",
-        personal_email="personal@example.com",
-        address="123 Main St",
-        team="Software",
+    client, sessions = draft_app
+    folders = tmp_path / "sessions"
+    settings = workflow.get_settings().model_copy(update={"sessions_root": folders})
+    monkeypatch.setattr(workflow, "get_settings", lambda: settings)
+    monkeypatch.setattr(workflow, "SessionLocal", sessions)
+    filename = "" if failed_output == "report" else "report.xlsx"
+    monkeypatch.setattr(workflow, "create_purchase_request", lambda *_: filename)
+    monkeypatch.setattr(
+        workflow, "create_expense_report", lambda *_: failed_output != "expense"
     )
-    folder = tmp_path / "submission"
-    folder.mkdir()
-    result = asyncio.run(workflow._complete_submission(user, [], str(folder)))
-    expected_status = {
-        None: "succeeded",
-        "report": "rejected",
-        "expense": "rejected",
-        "drive": "needs_review",
-        "sheets": "needs_review",
-    }
-    assert result.submission_status == expected_status[failed_output]
-    assert folder.exists() == (failed_output in {"drive", "sheets"})
+
+    drive = Mock()
+    sheets = workflow.GoogleSheetsClient()
+    sheets.service = Mock()
+    if failed_output == "sheets_close":
+        sheets.service.close.side_effect = OSError("Connection close failed")
+    drive.create_session_folder_structure.return_value = (True, "url", "folder-id")
+    drive.upload_session_folder.return_value = failed_output != "drive"
+    monkeypatch.setattr(
+        sheets, "log_purchase_request", Mock(return_value=failed_output != "sheets")
+    )
+    monkeypatch.setattr(workflow, "GoogleDriveClient", lambda: drive)
+    monkeypatch.setattr(workflow, "GoogleSheetsClient", lambda: sheets)
+
+    draft_id = str(uuid4())
+    client.get("/test-login/1")
+    response = client.post(
+        "/submit-all-requests",
+        data={
+            **tracked_data(draft_id),
+            "vendor_name_1": "Vendor",
+            "purchase_date_1": "2024-01-01",
+            "item_name_1_1": "Cable",
+            "item_usage_1_1": "Testing",
+            "item_quantity_1_1": "1",
+            "item_price_1_1": "10000",
+        },
+        files={"invoice_file_1": ("receipt.pdf", b"%PDF-test", "application/pdf")},
+    )
+    assert response.status_code == 303
+    assert (
+        client.get(f"/draft-submissions/{draft_id}").json()["status"] == expected_status
+    )
+    assert bool(list(folders.iterdir())) == (expected_status == "needs_review")
 
 
 def test_full_size_batch_has_room_for_receipts_and_tracking_fields(

@@ -3,7 +3,11 @@ const VERSION = 1;
 const STORAGE_TIMEOUT_MS = 15000;
 let connection;
 
-export class DraftConflict extends Error {}
+export class DraftConflict extends Error {
+    constructor() {
+        super("This draft changed in another tab. Reload to continue.");
+    }
+}
 export class DraftIncompatible extends Error {}
 
 export function newDraftId() {
@@ -57,7 +61,8 @@ function openDatabase() {
     return connection;
 }
 
-async function transact(mode, work) {
+// Read and compare the revision in the same transaction as any writes.
+async function withDraft(ownerId, mode, work) {
     const db = await openDatabase();
     return new Promise((resolve, reject) => {
         const tx = db.transaction(["drafts", "attachments"], mode);
@@ -75,15 +80,16 @@ async function transact(mode, work) {
             clearTimeout(timeout);
             reject(failure || tx.error || new Error("Draft save interrupted"));
         };
-        const fail = error => {
-            failure = error;
-            tx.abort();
+        const drafts = tx.objectStore("drafts");
+        const request = drafts.get(ownerId);
+        request.onsuccess = () => {
+            try {
+                result = work(request.result, drafts, tx.objectStore("attachments"));
+            } catch (error) {
+                failure = error;
+                tx.abort();
+            }
         };
-        try {
-            work(tx, value => { result = value; }, fail);
-        } catch (error) {
-            fail(error);
-        }
     });
 }
 
@@ -96,11 +102,8 @@ function assertCompatible(draft) {
     }
 }
 
-function assertCurrent(current, expected) {
-    assertCompatible(current);
-    if (!current || current.draftId !== expected.draftId || current.revision !== expected.revision || current.state !== "active") {
-        throw new DraftConflict("This draft changed in another tab. Reload to continue.");
-    }
+export function isCurrentDraft(current, expected) {
+    return current?.draftId === expected.draftId && current.revision === expected.revision;
 }
 
 function emptyDraft(ownerId) {
@@ -108,91 +111,68 @@ function emptyDraft(ownerId) {
 }
 
 export function loadDraft(ownerId) {
-    return transact("readwrite", (tx, done, fail) => {
-        const drafts = tx.objectStore("drafts");
-        drafts.get(ownerId).onsuccess = event => {
-            try {
-                let draft = event.target.result;
-                assertCompatible(draft);
-                if (!draft || draft.state === "cleared") {
-                    draft = emptyDraft(ownerId);
-                    drafts.put(draft);
-                }
-                const query = IDBKeyRange.only([ownerId, draft.draftId]);
-                tx.objectStore("attachments").index("draft").getAll(query).onsuccess = filesEvent => {
-                    done({ draft, files: new Map(filesEvent.target.result.map(record => [record.name, record.file])) });
-                };
-            } catch (error) { fail(error); }
+    return withDraft(ownerId, "readwrite", (draft, drafts, attachments) => {
+        assertCompatible(draft);
+        if (!draft || draft.state === "cleared") {
+            draft = emptyDraft(ownerId);
+            drafts.put(draft);
+        }
+        const files = new Map();
+        const request = attachments.index("draft").getAll([ownerId, draft.draftId]);
+        request.onsuccess = () => {
+            for (const { name, file } of request.result) files.set(name, file);
         };
+        return { draft, files };
     });
 }
 
 export function readDraft(ownerId) {
-    return transact("readonly", (tx, done) => {
-        tx.objectStore("drafts").get(ownerId).onsuccess = event => done(event.target.result);
-    });
+    return withDraft(ownerId, "readonly", draft => draft);
 }
 
 export function saveDraft(expected, forms, fileChanges, state = "active") {
-    return transact("readwrite", (tx, done, fail) => {
-        const drafts = tx.objectStore("drafts");
-        drafts.get(expected.ownerId).onsuccess = event => {
-            try {
-                assertCurrent(event.target.result, expected);
-                const draft = { ...expected, forms, state, revision: expected.revision + 1, updatedAt: Date.now() };
-                drafts.put(draft);
-                const files = tx.objectStore("attachments");
-                for (const [name, file] of fileChanges) {
-                    if (file) files.put({ ownerId: draft.ownerId, draftId: draft.draftId, name, file });
-                    else files.delete([draft.ownerId, draft.draftId, name]);
-                }
-                done(draft);
-            } catch (error) { fail(error); }
-        };
+    const { ownerId, draftId } = expected;
+    return withDraft(ownerId, "readwrite", (current, drafts, attachments) => {
+        assertCompatible(current);
+        if (!isCurrentDraft(current, expected) || current.state !== "active") throw new DraftConflict();
+        const draft = { ...current, forms, state, revision: current.revision + 1, updatedAt: Date.now() };
+        drafts.put(draft);
+        for (const [name, file] of fileChanges) {
+            if (file) attachments.put({ ownerId, draftId, name, file });
+            else attachments.delete([ownerId, draftId, name]);
+        }
+        return draft;
     });
 }
 
-// A tombstone keeps queued writes in older tabs from recreating deleted data.
+// Keep a cleared record so a queued save in another tab cannot revive the draft.
 export function clearDraft(ownerId, draftId, expectedRevision = null) {
-    return transact("readwrite", (tx, done, fail) => {
-        const drafts = tx.objectStore("drafts");
-        drafts.get(ownerId).onsuccess = event => {
-            try {
-                const current = event.target.result;
-                assertCompatible(current);
-                if (!current || current.draftId !== draftId || current.state === "cleared") {
-                    if (expectedRevision !== null) throw new DraftConflict("This draft changed in another tab. Reload to continue.");
-                    done(false);
-                    return;
-                }
-                if (expectedRevision !== null && current.revision !== expectedRevision) {
-                    throw new DraftConflict("This draft changed in another tab. Reload to continue.");
-                }
-                drafts.put({ ...current, revision: current.revision + 1, state: "cleared", forms: [], updatedAt: Date.now() });
-                const range = IDBKeyRange.only([ownerId, draftId]);
-                tx.objectStore("attachments").index("draft").openCursor(range).onsuccess = cursorEvent => {
-                    const cursor = cursorEvent.target.result;
-                    if (cursor) { cursor.delete(); cursor.continue(); }
-                };
-                done(true);
-            } catch (error) { fail(error); }
+    return withDraft(ownerId, "readwrite", (current, drafts, attachments) => {
+        assertCompatible(current);
+        if (!current || current.draftId !== draftId || current.state === "cleared") {
+            if (expectedRevision !== null) throw new DraftConflict();
+            return false;
+        }
+        if (expectedRevision !== null && current.revision !== expectedRevision) throw new DraftConflict();
+        drafts.put({ ...current, revision: current.revision + 1, state: "cleared", forms: [], updatedAt: Date.now() });
+        const request = attachments.index("draft").openCursor([ownerId, draftId]);
+        request.onsuccess = () => {
+            const cursor = request.result;
+            if (cursor) {
+                cursor.delete();
+                cursor.continue();
+            }
         };
+        return true;
     });
 }
 
 export function resumeDraft(expected) {
-    return transact("readwrite", (tx, done, fail) => {
-        const drafts = tx.objectStore("drafts");
-        drafts.get(expected.ownerId).onsuccess = event => {
-            const current = event.target.result;
-            if (!current || current.draftId !== expected.draftId || current.revision !== expected.revision) {
-                fail(new DraftConflict("This draft changed in another tab. Reload to continue."));
-                return;
-            }
-            const next = { ...current, state: "active", revision: current.revision + 1 };
-            drafts.put(next);
-            done(next);
-        };
+    return withDraft(expected.ownerId, "readwrite", (current, drafts) => {
+        if (!isCurrentDraft(current, expected)) throw new DraftConflict();
+        const draft = { ...current, state: "active", revision: current.revision + 1 };
+        drafts.put(draft);
+        return draft;
     });
 }
 

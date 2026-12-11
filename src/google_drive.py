@@ -2,8 +2,10 @@
 
 import logging
 import mimetypes
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime
+from itertools import repeat
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +13,6 @@ from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
-from pydantic import ValidationError
 
 from src.core.settings import get_settings
 from src.models.user_info import SubmissionUserInfo
@@ -46,15 +47,13 @@ class GoogleDriveClient:
             )
             self.service = build("drive", "v3", credentials=credentials)
             return True
-        except (ValueError, ValidationError):
-            logger.exception("Environment variable error")
         except Exception:
             logger.exception("Failed to authenticate with Google Drive API")
         return False
 
     def _service(self) -> Any:
         """Return an authenticated Drive resource, raising on failure."""
-        if not self.service and not self._authenticate():
+        if not self._authenticate():
             raise RuntimeError("Failed to authenticate with Google Drive")
         return self.service
 
@@ -77,11 +76,7 @@ class GoogleDriveClient:
 
         service = self._service()
         parent_id = get_settings().google_drive_parent_folder_id
-        try:
-            service.files().get(fileId=parent_id, fields="id, name").execute()
-        except HttpError:
-            logger.exception("HTTP error accessing parent folder")
-            raise
+        service.files().get(fileId=parent_id, fields="id, name").execute()
 
         self.parent_folder_id = parent_id
         return parent_id
@@ -96,20 +91,10 @@ class GoogleDriveClient:
             f"name='{escaped_name}' and mimeType='{FOLDER_MIME}' "
             f"and '{escaped_parent_id}' in parents and trashed=false"
         )
-        try:
-            results = service.files().list(q=query, fields="files(id, name)").execute()
-            existing = results.get("files", [])
-            if existing:
-                folder_id = existing[0]["id"]
-                logger.info(f"Found existing month/year folder: {name} ({folder_id})")
-                return folder_id
-
-            folder_id = self._create_folder(name, parent_id)
-            logger.info(f"Created month/year folder: {name} ({folder_id})")
-            return folder_id
-        except HttpError:
-            logger.exception("HTTP error managing month/year folder")
-            raise
+        results = service.files().list(q=query, fields="files(id, name)").execute()
+        if folders := results.get("files"):
+            return folders[0]["id"]
+        return self._create_folder(name, parent_id)
 
     def _build_session_folder(
         self, user_info: SubmissionUserInfo, session_name: str
@@ -132,18 +117,11 @@ class GoogleDriveClient:
 
         try:
             service = self._service()
-        except RuntimeError:
-            logger.exception(f"Failed to authenticate for {file_path}")
-            return None
-
-        mime_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
-        file_name = path.name
-
-        try:
+            mime_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
             file_obj = (
                 service.files()
                 .create(
-                    body={"name": file_name, "parents": [folder_id]},
+                    body={"name": path.name, "parents": [folder_id]},
                     media_body=MediaFileUpload(
                         file_path, mimetype=mime_type, resumable=True
                     ),
@@ -151,7 +129,7 @@ class GoogleDriveClient:
                 )
                 .execute(num_retries=DRIVE_UPLOAD_RETRIES)
             )
-            logger.info(f"✅ Uploaded {file_name} to Google Drive")
+            logger.info("Uploaded %s to Google Drive", path.name)
             return file_obj["id"]
         except Exception:
             logger.exception(
@@ -162,29 +140,21 @@ class GoogleDriveClient:
     @staticmethod
     def _upload_files_in_worker(file_paths: list[Path], folder_id: str) -> list[str]:
         """Upload a batch with a client isolated to this worker thread."""
-        client = GoogleDriveClient()
-        failed_files: list[str] = []
-        try:
-            for file_path in file_paths:
+        failed_files = []
+        with closing(GoogleDriveClient()) as client:
+            for path in file_paths:
                 try:
-                    if client._upload_file(str(file_path), folder_id) is None:
-                        failed_files.append(file_path.name)
+                    if client._upload_file(str(path), folder_id) is not None:
+                        continue
                 except Exception:
-                    failed_files.append(file_path.name)
-                    logger.exception(f"Error uploading {file_path.name}")
-            return failed_files
-        finally:
-            client.close()
+                    logger.exception("Error uploading %s", path.name)
+                failed_files.append(path.name)
+        return failed_files
 
     def create_session_folder_structure(
         self, session_folder_path: str, user_info: SubmissionUserInfo
     ) -> tuple[bool, str, str]:
         """Create month/year + session subfolder in Drive. Returns (ok, url, id)."""
-        try:
-            self._service()
-        except RuntimeError:
-            return False, "", ""
-
         try:
             folder_id = self._build_session_folder(
                 user_info, Path(session_folder_path).name
@@ -205,17 +175,13 @@ class GoogleDriveClient:
         session_folder_id: str | None = None,
     ) -> bool:
         """Upload all files in ``session_folder_path`` (excluding signature.png)."""
-        try:
-            self._service()
-        except RuntimeError:
-            return False
-
         session_path = Path(session_folder_path)
         if not session_path.exists():
             logger.error(f"Session folder not found: {session_folder_path}")
             return False
 
         try:
+            self._service()
             if not session_folder_id:
                 session_folder_id = self._build_session_folder(
                     user_info, session_path.name
@@ -233,29 +199,13 @@ class GoogleDriveClient:
                 return True
 
             max_workers = min(DRIVE_UPLOAD_MAX_WORKERS, len(files_to_upload))
-            failed_files: list[str] = []
-            file_batches = [
-                files_to_upload[worker_index::max_workers]
-                for worker_index in range(max_workers)
-            ]
-            with ThreadPoolExecutor(
-                max_workers=max_workers, thread_name_prefix="drive-upload"
-            ) as executor:
-                upload_futures = {
-                    executor.submit(
-                        self._upload_files_in_worker, file_batch, session_folder_id
-                    ): file_batch
-                    for file_batch in file_batches
-                }
-                for future in as_completed(upload_futures):
-                    file_batch = upload_futures[future]
-                    try:
-                        failed_files.extend(future.result())
-                    except Exception:
-                        failed_files.extend(file_path.name for file_path in file_batch)
-                        logger.exception(
-                            "Upload worker failed; retaining every file in its batch"
-                        )
+            # Each worker owns its API client because the Google transport is not thread-safe.
+            batches = [files_to_upload[i::max_workers] for i in range(max_workers)]
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                results = executor.map(
+                    self._upload_files_in_worker, batches, repeat(session_folder_id)
+                )
+                failed_files = [name for batch in results for name in batch]
 
             if failed_files:
                 logger.error(
@@ -290,11 +240,6 @@ class GoogleDriveClient:
 
     def find_file_in_folder(self, folder_id: str, file_name: str) -> str:
         """Return the ID of ``file_name`` inside ``folder_id``, or "" if not found."""
-        try:
-            service = self._service()
-        except RuntimeError:
-            return ""
-
         escaped_file_name = _escape_drive_query_literal(file_name)
         escaped_folder_id = _escape_drive_query_literal(folder_id)
         query = (
@@ -303,7 +248,8 @@ class GoogleDriveClient:
         )
         try:
             files = (
-                service.files()
+                self._service()
+                .files()
                 .list(q=query, fields="files(id, name)")
                 .execute()
                 .get("files", [])
@@ -317,8 +263,6 @@ class GoogleDriveClient:
                 f"File {file_name} not found in Google Drive folder {folder_id}"
             )
             return ""
-        except HttpError:
-            logger.exception(f"HTTP error searching for {file_name}")
         except Exception:
             logger.exception(f"Error searching for {file_name}")
         return ""
@@ -333,17 +277,10 @@ class GoogleDriveClient:
 
 def download_file_from_drive(folder_id: str, file_name: str) -> bytes:
     """Download ``file_name`` from Drive folder ``folder_id``."""
-    drive_client = GoogleDriveClient()
-    try:
-        file_id = drive_client.find_file_in_folder(folder_id, file_name)
+    with closing(GoogleDriveClient()) as client:
+        file_id = client.find_file_in_folder(folder_id, file_name)
         if not file_id:
-            logger.error(f"File '{file_name}' not found in Google Drive folder")
             raise FileNotFoundError(
                 f"File '{file_name}' not found in Google Drive folder"
             )
-        return drive_client.download_file(file_id, file_name)
-    except Exception:
-        logger.exception(f"Error downloading {file_name} from Google Drive")
-        raise
-    finally:
-        drive_client.close()
+        return client.download_file(file_id, file_name)

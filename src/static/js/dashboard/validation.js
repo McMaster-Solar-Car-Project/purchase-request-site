@@ -1,12 +1,5 @@
 import { invoiceHasEntries, setFormExpanded } from "./form-ui.js";
-import {
-    formatMoneyCents,
-    formatPreciseAmount,
-    moneyDecimalPlaces,
-    parseScaledAmount,
-    preciseDecimalPlaces,
-    todayIsoDate,
-} from "./money.js";
+import { formatMoneyCents, formatPreciseAmount, parseAmount, todayIsoDate, unitsPerCent } from "./money.js";
 
 function showFieldError(field, message) {
     setFormExpanded(field.closest(".invoice-card").dataset.form, true);
@@ -63,13 +56,13 @@ export function validateSubmission(maxForms, minimumTotalCents) {
             }
         }
 
-        total += parseScaledAmount(reimbursement.value, preciseDecimalPlaces);
+        total += parseAmount(reimbursement.value);
         hasInvoice = true;
     }
     if (!hasInvoice) {
+        setFormExpanded(1, true);
         return showFieldError(document.getElementById("vendor_name_1"), "Complete at least one invoice before submitting.");
     }
-    const unitsPerCent = 10n ** BigInt(preciseDecimalPlaces - moneyDecimalPlaces);
     if (total < minimumTotalCents * unitsPerCent) {
         alert(`Total Canadian amount must be at least $${formatMoneyCents(minimumTotalCents)} CAD. Your batch totals $${formatPreciseAmount(total)} CAD.`);
         return false;

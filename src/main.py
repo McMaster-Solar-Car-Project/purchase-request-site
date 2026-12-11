@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from src.core.assets import STATIC_ASSET_PREFIX, STATIC_DIRECTORY
@@ -70,17 +71,9 @@ def auth_redirect_handler(request: Request, exc: Exception):
 def http_exception_handler(request: Request, exc: Exception):
     if not isinstance(exc, StarletteHTTPException):
         raise exc
-    if exc.status_code == 404:
-        return templates.TemplateResponse(
-            request=request,
-            name="404.html",
-            context={"request": request},
-            status_code=404,
-        )
     return templates.TemplateResponse(
         request=request,
-        name="error.html",
-        context={"request": request},
+        name="404.html" if exc.status_code == 404 else "error.html",
         status_code=exc.status_code,
     )
 
@@ -92,7 +85,6 @@ def generic_exception_handler(request: Request, exc: Exception):
     return templates.TemplateResponse(
         request=request,
         name="error.html",
-        context={"request": request},
         status_code=500,
     )
 
@@ -118,7 +110,7 @@ def create_app() -> FastAPI:
 
     application.mount(
         STATIC_ASSET_PREFIX,
-        StaticFiles(directory=STATIC_DIRECTORY),
+        GZipMiddleware(StaticFiles(directory=STATIC_DIRECTORY), compresslevel=4),
         name="versioned_static",
     )
     application.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")

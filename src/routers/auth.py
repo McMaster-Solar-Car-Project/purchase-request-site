@@ -15,7 +15,6 @@ from src.routers.utils import limiter, templates
 
 logger = logging.getLogger(__name__)
 
-# Create router
 router = APIRouter(tags=["authentication"])
 
 
@@ -28,14 +27,11 @@ def login_page(request: Request, error: str | None = None):
         "invalid": "Invalid email or password.",
     }
 
-    error_message = None if error is None else error_messages.get(error)
-
     return templates.TemplateResponse(
         request=request,
         name="login.html",
         context={
-            "request": request,
-            "error_message": error_message,
+            "error_message": error_messages.get(error or ""),
         },
     )
 
@@ -49,7 +45,6 @@ def login(
     db: Session = Depends(get_db),
 ):
     """Handle login form submission"""
-    # Check user database
     user = get_user_by_email(db, email)
     if user and user.password == password:
         if request.session.get("user_email") != user.email:
@@ -59,17 +54,15 @@ def login(
         log_user_activity(LOGIN_SUCCEEDED, user.email)
 
         return RedirectResponse(url="/home", status_code=303)
-    else:
-        logger.warning("Failed login attempt")
-        return templates.TemplateResponse(
-            request=request,
-            name="login.html",
-            context={
-                "request": request,
-                "error_message": "Invalid email or password",
-                "email": email,
-            },
-        )
+    logger.warning("Failed login attempt")
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={
+            "error_message": "Invalid email or password",
+            "email": email,
+        },
+    )
 
 
 @router.get("/logout")

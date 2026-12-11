@@ -1,7 +1,6 @@
 """Profile update validation and mutation helpers."""
 
 import logging
-from dataclasses import dataclass
 from pathlib import Path
 
 from starlette.datastructures import UploadFile
@@ -13,12 +12,6 @@ from src.models.user_info import ProfileUpdateInput
 from src.models.user_service import DEFAULT_NAME, DEFAULT_PERSONAL_EMAIL
 
 logger = logging.getLogger(__name__)
-UPLOAD_CHUNK_BYTES = 1024 * 1024
-
-
-@dataclass(frozen=True)
-class ProfileUpdateResult:
-    user_email: str
 
 
 class ProfileUploadSizeError(ValueError):
@@ -28,7 +21,7 @@ class ProfileUploadSizeError(ValueError):
 
 
 def _uploaded_content(
-    upload: UploadFile,
+    upload: UploadFile | None,
     empty_message: str,
     *,
     field: str,
@@ -45,15 +38,9 @@ def _uploaded_content(
     if (upload.content_type or "").lower() not in allowed_content_types:
         raise ValueError("Unsupported upload content type")
 
-    content_parts: list[bytes] = []
-    content_size = 0
-    while chunk := upload.file.read(UPLOAD_CHUNK_BYTES):
-        content_size += len(chunk)
-        if content_size > max_bytes:
-            raise ProfileUploadSizeError(field)
-        content_parts.append(chunk)
-
-    content = b"".join(content_parts)
+    content = upload.file.read(max_bytes + 1)
+    if len(content) > max_bytes:
+        raise ProfileUploadSizeError(field)
     if not content:
         raise ValueError(empty_message)
     return content
@@ -69,7 +56,7 @@ def update_user_profile(
     address: str,
     signature: UploadFile | None = None,
     void_cheque: UploadFile | None = None,
-) -> ProfileUpdateResult:
+) -> None:
     settings = get_settings()
     profile_input = ProfileUpdateInput(
         name=name,
@@ -90,17 +77,13 @@ def update_user_profile(
     if user.personal_email == DEFAULT_PERSONAL_EMAIL:
         logger.warning("User is still using default personal email.")
 
-    signature_content = (
-        _uploaded_content(
-            signature,
-            "Uploaded signature file is empty",
-            field="signature",
-            max_bytes=settings.max_signature_upload_bytes,
-            allowed_suffixes={".png", ".jpg", ".jpeg"},
-            allowed_content_types={"image/png", "image/jpeg"},
-        )
-        if signature
-        else None
+    signature_content = _uploaded_content(
+        signature,
+        "Uploaded signature file is empty",
+        field="signature",
+        max_bytes=settings.max_signature_upload_bytes,
+        allowed_suffixes={".png", ".jpg", ".jpeg"},
+        allowed_content_types={"image/png", "image/jpeg"},
     )
     if signature_content is not None:
         png_bytes = convert_signature_to_png_bytes(signature_content)
@@ -114,17 +97,13 @@ def update_user_profile(
             f"Signature converted to PNG and saved for user {profile_input.email}"
         )
 
-    void_cheque_content = (
-        _uploaded_content(
-            void_cheque,
-            "Uploaded void cheque file is empty",
-            field="void_cheque",
-            max_bytes=settings.max_void_cheque_upload_bytes,
-            allowed_suffixes={".pdf"},
-            allowed_content_types={"application/pdf"},
-        )
-        if void_cheque
-        else None
+    void_cheque_content = _uploaded_content(
+        void_cheque,
+        "Uploaded void cheque file is empty",
+        field="void_cheque",
+        max_bytes=settings.max_void_cheque_upload_bytes,
+        allowed_suffixes={".pdf"},
+        allowed_content_types={"application/pdf"},
     )
     if void_cheque_content is not None:
         if not void_cheque_content.startswith(b"%PDF-"):
@@ -134,5 +113,3 @@ def update_user_profile(
 
     if not user.void_cheque:
         raise ValueError("Void cheque PDF is required")
-
-    return ProfileUpdateResult(user_email=str(profile_input.email))
