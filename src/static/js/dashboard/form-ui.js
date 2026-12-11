@@ -61,6 +61,7 @@ function addItem(formNumber) {
 }
 
 function removeItem(button, formNumber) {
+    if (getItemRows(formNumber).length === 1) return;
     button.closest(".item-row").remove();
     getItemRows(formNumber).forEach((row, index) => {
         for (const input of row.querySelectorAll("[name]")) {
@@ -261,7 +262,8 @@ export function restoreDashboardDraft(forms, files, maxForms) {
     const numbers = new Set();
     for (const saved of forms) {
         const validNumber = isValidCount(saved?.number, maxForms) && !numbers.has(saved.number);
-        const validRows = isValidCount(saved?.itemCount, maxItems);
+        // The template supplies a blank row for drafts saved after removing the last item.
+        const validRows = saved?.itemCount === 0 || isValidCount(saved?.itemCount, maxItems);
         const validFields = saved?.fields && Object.values(saved.fields).every(value => typeof value === "string");
         if (!validNumber || !validRows || !validFields) {
             throw new Error("This saved draft cannot be restored by this version of the site.");

@@ -133,6 +133,29 @@ def test_picker_drop_and_draft_restore_respect_configured_limits(upload_page):
     assert receipt_error.inner_text() == ""
 
 
+def test_last_item_cannot_be_removed_when_stylesheet_fails(upload_page):
+    page, _ = upload_page
+    page.route("**/css/output.css", lambda route: route.abort())
+    page.goto("http://dashboard.test/dashboard")
+    page.wait_for_selector("#draft-fields:not([inert])")
+    page.get_by_role("button", name="Invoice 1", exact=True).click()
+    remove = page.locator('#form-1 [data-action="remove-item"]')
+    page.get_by_role("button", name="Add Item").click()
+    remove.first.click()
+    assert remove.count() == 1
+    item = page.locator('[name="item_name_1_1"]')
+    item.fill("Cable")
+    remove.click()
+    assert remove.count() == 1
+    assert item.input_value() == "Cable"
+    page.wait_for_function(
+        "document.querySelector('#draft-status').textContent.startsWith('Saved')"
+    )
+    page.reload()
+    page.wait_for_selector("#draft-fields:not([inert])")
+    assert item.input_value() == "Cable"
+
+
 def test_zero_usd_invoice_requires_a_price_or_fee(upload_page):
     page, _ = upload_page
     page.goto("http://dashboard.test/dashboard")
@@ -161,7 +184,10 @@ def test_zero_usd_invoice_requires_a_price_or_fee(upload_page):
     assert submitted.value.method == "POST"
 
 
-def test_dashboard_restores_only_used_invoices_from_a_legacy_draft(upload_page):
+@pytest.mark.parametrize("receipt_item_count", [0, 1])
+def test_dashboard_restores_only_used_invoices_from_a_legacy_draft(
+    upload_page, receipt_item_count
+):
     page, _ = upload_page
     page.goto("http://dashboard.test/dashboard")
     page.wait_for_selector("#draft-fields:not([inert])")
@@ -172,7 +198,8 @@ def test_dashboard_restores_only_used_invoices_from_a_legacy_draft(upload_page):
         "el => el === document.activeElement"
     )
 
-    page.evaluate("""async () => {
+    page.evaluate(
+        """async receiptItemCount => {
         const entry = document.querySelector('script[type="module"]').src;
         const {loadDraft, saveDraft} = await import(new URL("./dashboard/draft-storage.js", entry));
         const {draft} = await loadDraft("1");
@@ -180,14 +207,18 @@ def test_dashboard_restores_only_used_invoices_from_a_legacy_draft(upload_page):
             number: i + 1, itemCount: 1,
             fields: {[`currency_${i+1}`]: "CAD", [`item_quantity_${i+1}_1`]: "1"},
         }));
+        forms[7] = {number: 8, itemCount: receiptItemCount, fields: {currency_8: "CAD"}};
         forms[24].itemCount = 2;
         Object.assign(forms[24].fields, {item_price_25_1: "4.50", item_quantity_25_2: "2", item_price_25_2: "3"});
         const files = new Map([["invoice_file_8", new File(["%PDF-"], "receipt.pdf")]]);
         await saveDraft(draft, forms, files);
-    }""")
+    }""",
+        receipt_item_count,
+    )
     page.reload()
     page.wait_for_selector("#draft-fields:not([inert])")
     assert page.locator(".invoice-content .reimbursement-form").count() == 2
+    assert page.locator("#items-container-8 .item-row").count() == 1
     assert (
         page.locator("#invoice_file_8").evaluate("el => el.files[0].name")
         == "receipt.pdf"

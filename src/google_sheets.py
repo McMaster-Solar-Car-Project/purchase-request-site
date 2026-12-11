@@ -91,5 +91,8 @@ class GoogleSheetsClient:
 
     def close(self):
         if self.service is not None:
-            self.service.close()
+            try:
+                self.service.close()
+            except Exception:
+                logger.exception("Could not close the Google Sheets connection")
         self.service = None

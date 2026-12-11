@@ -305,6 +305,7 @@ def test_concurrent_claims_allow_only_one_submission(draft_app):
         ("expense", "rejected"),
         ("drive", "needs_review"),
         ("sheets", "needs_review"),
+        ("sheets_close", "succeeded"),
     ],
 )
 def test_workflow_confirms_success_only_after_every_output(
@@ -323,10 +324,16 @@ def test_workflow_confirms_success_only_after_every_output(
         workflow, "create_expense_report", lambda *_: failed_output != "expense"
     )
 
-    drive, sheets = Mock(), Mock()
+    drive = Mock()
+    sheets = workflow.GoogleSheetsClient()
+    sheets.service = Mock()
+    if failed_output == "sheets_close":
+        sheets.service.close.side_effect = OSError("Connection close failed")
     drive.create_session_folder_structure.return_value = (True, "url", "folder-id")
     drive.upload_session_folder.return_value = failed_output != "drive"
-    sheets.log_purchase_request.return_value = failed_output != "sheets"
+    monkeypatch.setattr(
+        sheets, "log_purchase_request", Mock(return_value=failed_output != "sheets")
+    )
     monkeypatch.setattr(workflow, "GoogleDriveClient", lambda: drive)
     monkeypatch.setattr(workflow, "GoogleSheetsClient", lambda: sheets)
 
