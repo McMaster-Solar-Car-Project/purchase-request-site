@@ -89,7 +89,7 @@ def test_success_is_committed_and_duplicate_submission_does_not_run_again(
         with sessions() as db:
             assert db.get(DraftSubmission, (1, draft_id)).status == "processing"
         calls.append(True)
-        return SubmissionWorkflowResult("/success", submission_status="succeeded")
+        return SubmissionWorkflowResult("succeeded")
 
     monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
     for _ in range(2):
@@ -115,8 +115,8 @@ def test_validation_rejection_can_be_corrected_and_retried(site, monkeypatch):
     )
     outcomes = iter(
         [
-            SubmissionWorkflowResult("/dashboard?error=below_minimum"),
-            SubmissionWorkflowResult("/success", submission_status="succeeded"),
+            SubmissionWorkflowResult("rejected", error_code="below_minimum"),
+            SubmissionWorkflowResult("succeeded"),
         ]
     )
 
@@ -138,12 +138,11 @@ def test_old_confirmation_cannot_download_a_later_report(site, monkeypatch):
 
     async def submit(form, _email):
         return SubmissionWorkflowResult(
-            "/success",
+            "succeeded",
             download_info={
                 "excel_file": "report.xlsx",
                 "drive_folder_id": str(form["draft_id"]),
             },
-            submission_status="succeeded",
         )
 
     monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
@@ -178,7 +177,7 @@ def test_partial_or_uncertain_submission_keeps_draft_and_blocks_retry(
         calls.append(True)
         if raises:
             raise RuntimeError("connection interrupted after external write")
-        return SubmissionWorkflowResult("/success", submission_status="needs_review")
+        return SubmissionWorkflowResult("needs_review")
 
     monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
     response = client.post("/submit-all-requests", data=tracked_data(draft_id))
@@ -270,7 +269,7 @@ def test_full_size_batch_has_room_for_receipts_and_tracking_fields(site, monkeyp
 
     async def submit(form, _email):
         assert len(form) == len(data) + len(files)
-        return SubmissionWorkflowResult("/success", submission_status="succeeded")
+        return SubmissionWorkflowResult("succeeded")
 
     monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
     response = client.post("/submit-all-requests", data=data, files=files)

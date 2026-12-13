@@ -6,7 +6,7 @@ clients, and tests.
 """
 
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
@@ -48,18 +48,30 @@ class Invoice(BaseModel):
     vendor_name: str = Field(min_length=1)
     purchase_date: date
     is_usd: bool
-    invoice_filename: str = Field(min_length=1)
-    invoice_file_location: str = Field(min_length=1)
-    proof_of_payment_filename: str | None = None
-    proof_of_payment_location: str | None = None
-    subtotal_amount: NonNegDecimal
-    discount_amount: NonNegDecimal
-    hst_gst_amount: NonNegDecimal
-    shipping_amount: NonNegDecimal
-    total_cad_amount: NonNegDecimal
-    us_subtotal: NonNegDecimal
-    us_additional_fees: NonNegDecimal
     items: list[SubmissionLineItem] = Field(min_length=1)
+    discount_amount: NonNegDecimal = Decimal(0)
+    hst_gst_amount: NonNegDecimal = Decimal(0)
+    shipping_amount: NonNegDecimal = Decimal(0)
+    us_additional_fees: NonNegDecimal = Decimal(0)
+    paid_cad: NonNegDecimal = Decimal(0)  # Actual bank charge for a USD invoice.
+
+    @property
+    def subtotal_amount(self) -> Decimal:
+        """Sum in the invoice currency, rounding only after all items are added."""
+        subtotal = sum((item.total for item in self.items), start=Decimal(0))
+        return subtotal.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    @property
+    def total_cad_amount(self) -> Decimal:
+        if self.is_usd:
+            return self.paid_cad
+        total = (
+            self.subtotal_amount
+            - self.discount_amount
+            + self.hst_gst_amount
+            + self.shipping_amount
+        )
+        return max(Decimal(0), total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @field_validator("purchase_date")
     @classmethod
@@ -71,7 +83,11 @@ class Invoice(BaseModel):
     @property
     def us_total(self) -> Decimal:
         """Total USD paid (subtotal plus any additional fees/taxes/tariffs)."""
-        return self.us_subtotal + self.us_additional_fees
+        return (
+            self.subtotal_amount + self.us_additional_fees
+            if self.is_usd
+            else Decimal(0)
+        )
 
     @property
     def exchange_rate(self) -> Decimal:
