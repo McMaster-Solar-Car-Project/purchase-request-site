@@ -103,10 +103,9 @@ class Settings(BaseSettings):
         default="", alias="GOOGLE_SETTINGS__CLIENT_X509_CERT_URL"
     )
 
-    @model_validator(mode="after")
-    def _require_expected_env_fields(self) -> "Settings":
-        always_required_str_fields = (
-            "host",
+    def require_google_settings(self) -> None:
+        """Offline tests can load the app without configuring external services."""
+        required_fields = (
             "google_sheet_id",
             "google_settings_project_id",
             "google_settings_private_key",
@@ -114,33 +113,33 @@ class Settings(BaseSettings):
             "google_settings_private_key_id",
             "google_settings_client_id",
             "google_settings_client_x509_cert_url",
-        )
-        drive_folder_field = (
             "google_test_drive_folder_id"
             if self.is_testing
-            else "google_drive_folder_id"
+            else "google_drive_folder_id",
         )
-        required_str_fields = (*always_required_str_fields, drive_folder_field)
-        missing = [
-            field_name
-            for field_name in required_str_fields
-            if not getattr(self, field_name).strip()
-        ]
+        missing = [name for name in required_fields if not getattr(self, name).strip()]
         if missing:
             raise ValueError(
                 "Missing required settings values: " + ", ".join(sorted(missing))
             )
-        if self.is_production and not self.database_url:
-            raise ValueError("Missing required settings values: DATABASE_URL")
-        if self.is_production and (
-            not self.session_secret
-            or len(self.session_secret) < 32
-            or self.session_secret == "replace-with-a-long-random-secret"
-        ):
-            raise ValueError(
-                "SESSION_SECRET must be at least 32 characters and must not use "
-                "the example value"
-            )
+
+    @model_validator(mode="after")
+    def _require_expected_env_fields(self) -> "Settings":
+        if not self.host.strip():
+            raise ValueError("Missing required settings values: host")
+        if self.is_production:
+            self.require_google_settings()
+            if not self.database_url:
+                raise ValueError("Missing required settings values: DATABASE_URL")
+            if (
+                not self.session_secret
+                or len(self.session_secret) < 32
+                or self.session_secret == "replace-with-a-long-random-secret"
+            ):
+                raise ValueError(
+                    "SESSION_SECRET must be at least 32 characters and must not use "
+                    "the example value"
+                )
         if self.max_submission_upload_bytes < self.max_upload_file_bytes:
             raise ValueError(
                 "MAX_SUBMISSION_UPLOAD_BYTES must be at least MAX_UPLOAD_FILE_BYTES"

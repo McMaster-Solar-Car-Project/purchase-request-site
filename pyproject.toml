@@ -20,6 +20,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "complexipy>=8.0.0",
     "httpx2>=2.18.1,<2.19.0",
     "pytest>=8.3.0",
     "ruff>=0.15.18",
@@ -42,6 +43,7 @@ skip-magic-trailing-comma = false
 line-ending = "auto"
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = "-q"
