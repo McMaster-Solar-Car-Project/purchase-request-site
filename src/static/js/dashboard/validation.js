@@ -1,5 +1,5 @@
 import { invoiceHasEntries, setFormExpanded } from "./form-ui.js";
-import { formatMoneyCents, formatPreciseAmount, parseAmount, todayIsoDate, unitsPerCent } from "./money.js";
+import { formatMoneyCents, formatPreciseAmount, parseAmount, parseQuantity, todayIsoDate, unitsPerCent } from "./money.js";
 
 function showFieldError(field, message) {
     setFormExpanded(field.closest(".invoice-card").dataset.form, true);
@@ -22,6 +22,7 @@ function validateItems(number) {
         for (const field of [name, usage, quantity, price]) {
             if (!field.value.trim()) return showFieldError(field, "Complete this item or remove its row.");
         }
+        if (!parseQuantity(quantity.value)) return showFieldError(quantity, "Enter a positive whole quantity without exponents.");
         hasItem = true;
     }
     return hasItem || showFieldError(rows[0].querySelector("input"), "Add at least one item to this invoice.");
