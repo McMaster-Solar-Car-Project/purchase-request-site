@@ -1,3 +1,41 @@
+/* Shared browser defaults for the form controls and layout. */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0 solid;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  background: transparent;
+}
+
+small {
+  font-size: 80%;
+}
+
+input::-webkit-datetime-edit {
+  display: inline-flex;
+  padding-block: 0;
+}
+
+input::-webkit-datetime-edit-fields-wrapper {
+  padding: 0;
+}
+
+input::-webkit-datetime-edit-year-field,
+input::-webkit-datetime-edit-month-field,
+input::-webkit-datetime-edit-day-field {
+  padding-block: 0;
+}
+
 [hidden] {
   display: none !important;
 }

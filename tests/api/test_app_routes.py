@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 from urllib.parse import urljoin
 
@@ -55,6 +56,14 @@ def test_versioned_assets_serve_entry_script_and_relative_imports() -> None:
         nested_url = urljoin(module_url, "./draft-storage.js")
         assert nested_url.startswith(f"{STATIC_ASSET_PREFIX}/")
         assert client.get(nested_url).status_code == 200
+
+        css_url = f"{STATIC_ASSET_PREFIX}/css/styles.css"
+        css = client.get(css_url)
+        assert css.status_code == 200
+        imports = re.findall(r'@import "([^"]+)"', css.text)
+        assert "./styles/foundation.css" in imports
+        for path in imports:
+            assert client.get(urljoin(css_url, path)).status_code == 200
 
         legacy = client.get("/static/js/dashboard.js")
         assert legacy.text == entry.text

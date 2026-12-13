@@ -135,7 +135,7 @@ def test_picker_drop_and_draft_restore_respect_configured_limits(upload_page):
 
 def test_last_item_cannot_be_removed_when_stylesheet_fails(upload_page):
     page, _ = upload_page
-    page.route("**/css/output.css", lambda route: route.abort())
+    page.route("**/css/styles.css", lambda route: route.abort())
     page.goto("http://dashboard.test/dashboard")
     page.wait_for_selector("#draft-fields:not([inert])")
     page.get_by_role("button", name="Invoice 1", exact=True).click()

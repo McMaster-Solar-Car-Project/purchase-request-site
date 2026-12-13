@@ -106,7 +106,7 @@ The unit and API tests use SQLite and mock Google services. You can run them wit
 uv run pytest tests/unit tests/api
 ```
 
-The browser tests use an installed copy of Chrome.
+The browser tests use an installed copy of Chrome. CSS is served directly from `src/static/css` and needs no build step.
 
 ```bash
 uv run --with playwright==1.65.3 pytest tests/browser
