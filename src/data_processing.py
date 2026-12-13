@@ -1,12 +1,11 @@
 import logging
 import re
-from collections.abc import Generator
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 
 from openpyxl import load_workbook
-from openpyxl.reader.excel import ExcelReader
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -34,45 +33,18 @@ def _report_filename(report: str, name: str, now: datetime) -> str:
     return f"{now:%B}{now.day}-{now:%Y}-{report}-{_report_name_component(name)}.xlsx"
 
 
-class _ReceiptTemplateReader(ExcelReader):
-    def __init__(self, path: str | Path, receipt_names: set[str]):
-        super().__init__(path)
-        self.receipt_names = receipt_names
-
-    def read_worksheets(self) -> None:
-        # Print areas and other sheet-local names refer to the original tab indices.
-        # When present, let openpyxl bind them before dropping any unused tabs.
-        if not self.parser.defined_names:
-            self.parser.sheets = [
-                sheet
-                for sheet, rel in self.parser.find_sheets()
-                if sheet.name in self.receipt_names or rel.Type.endswith("/chartsheet")
-            ]
-        super().read_worksheets()
-
-    def load(self) -> Workbook:
-        try:
-            self.read()
-        finally:
-            self.archive.close()
-        for ws in self.wb.worksheets:
-            if ws.title not in self.receipt_names:
-                self.wb.remove(ws)
-        return self.wb
-
-
 @contextmanager
 def _template_workbook(
     template_path: str | Path,
     output_path: str | Path,
     receipt_names: set[str] | None = None,
-) -> Generator[Workbook]:
+) -> Iterator[Workbook]:
     """Load a fresh template and remove partial output if generation fails."""
-    if receipt_names is None:
-        workbook = load_workbook(template_path)
-    else:
-        workbook = _ReceiptTemplateReader(template_path, receipt_names).load()
-    with closing(workbook):
+    with closing(load_workbook(template_path)) as workbook:
+        if receipt_names is not None:
+            for sheet in workbook.worksheets:
+                if sheet.title not in receipt_names:
+                    workbook.remove(sheet)
         try:
             yield workbook
             workbook.save(output_path)
