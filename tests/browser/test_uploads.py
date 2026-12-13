@@ -321,3 +321,31 @@ def test_currency_switch_preserves_precision_and_restores_manual_cad_amount(
     currency.select_option("CAD")
     assert tax.evaluate("el => el.required")
     assert total.input_value() == "110"
+
+
+def test_quantity_and_exponent_amounts_match_the_invoice_total(upload_page):
+    page, _ = upload_page
+    page.goto("http://dashboard.test/dashboard")
+    page.wait_for_selector("#draft-fields:not([inert])")
+    page.get_by_role("button", name="Invoice 1", exact=True).click()
+    page.locator('[name="item_quantity_1_1"]').fill("2.0")
+    page.locator('[name="item_price_1_1"]').fill("120")
+    assert page.locator('[name="item_total_1_1"]').input_value() == "240"
+    first = page.locator("#total_cad_amount_1")
+    assert first.input_value() == "240"
+    page.get_by_role("button", name="Invoice 2", exact=True).click()
+    page.locator('[name="item_price_2_1"]').fill("100")
+    second = page.locator("#total_cad_amount_2")
+    assert int(first.input_value()) + int(second.input_value()) == 340
+
+    page.locator("#discount_amount_1").fill("1e1")
+    assert page.locator("#total_cad_amount_1").input_value() == "230"
+
+    page.locator('[name="item_price_1_1"]').fill("1.200025e2")
+    page.wait_for_function(
+        "document.querySelector('#draft-status').textContent.startsWith('Saved')"
+    )
+    page.reload()
+    page.wait_for_selector("#draft-fields:not([inert])")
+    assert page.locator("#subtotal_amount_1").input_value() == "240.01"
+    assert page.locator("#total_cad_amount_1").input_value() == "230.01"
