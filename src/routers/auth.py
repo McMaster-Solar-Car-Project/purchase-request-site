@@ -24,7 +24,6 @@ def login_page(request: Request, error: str | None = None):
 
     error_messages = {
         "ratelimit": "Too many login attempts. Please try again in 60 seconds.",
-        "invalid": "Invalid email or password.",
     }
 
     return templates.TemplateResponse(

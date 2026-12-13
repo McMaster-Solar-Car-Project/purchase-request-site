@@ -1,8 +1,6 @@
 {% extends "base.html" %}
 {% from "_components.html" import notice %}
 
-{% block body_class %}app-page form-page{% endblock %}
-
 {% block body %}
 <main class="app-shell narrow-shell">
     <header class="page-header">
@@ -50,7 +48,7 @@
             <div class="field field--full">
                 <label for="address" class="field-label">Address <span class="required-mark">*</span></label>
                 <textarea id="address" name="address" rows="1" placeholder="123 Main St, Hamilton, ON A1A 1A1, Canada" required class="field-control text-area">{{ user.address }}</textarea>
-                <small class="field-help address-help">Include street #, street name, city, province, postal code, and country.</small>
+                <small class="field-help">Include street #, street name, city, province, postal code, and country.</small>
             </div>
         </div>
 
@@ -65,7 +63,7 @@
                 </div>
                 <div id="signature-name" class="file-name" aria-live="polite"></div>
                 {% if signature_data_url %}
-                <div class="document-preview document-preview--image">
+                <div class="document-preview">
                     <img src="{{ signature_data_url }}" alt="Current signature">
                 </div>
                 {% else %}

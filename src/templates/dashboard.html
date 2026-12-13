@@ -2,29 +2,26 @@
 {% from "_components.html" import notice, profile_warning %}
 {% from "_invoice_form.html" import invoice_card, invoice_fields, item_row %}
 
-{% block body_class %}app-page dashboard-page{% endblock %}
-
 {% block body %}
-<div class="app-shell dashboard-shell">
+<div class="app-shell">
     <header class="dashboard-header">
         <div class="header-copy">
             <h1>Purchase Request Dashboard</h1>
             <p class="subtitle">Fill out up to {{ max_forms }} purchase requests and submit them together.</p>
         </div>
 
-        <div class="dashboard-user-info action-bar">
+        <div class="action-bar">
             <a href="/home" class="button button--secondary">Home</a>
-            <a href="/logout" class="button button--danger logout-btn">Logout</a>
+            <a href="/logout" class="button button--danger">Logout</a>
         </div>
     </header>
 
-    {% if profile_updated %}{{ notice("Your profile has been updated successfully.", "success", "dashboard-success-message") }}{% endif %}
-    {{ notice(error_message, "error", "error-message") }}
+    {{ notice(error_message, "error") }}
 
-    {% if not profile_is_complete %}{{ profile_warning("profile-warning-message") }}{% endif %}
+    {% if not profile_is_complete %}{{ profile_warning() }}{% endif %}
 
     <div class="dashboard-grid">
-        <aside class="profile-panel user-info">
+        <aside class="profile-panel">
             <div class="profile-panel__top">
                 <p class="panel-kicker">Requester</p>
                 <h2>{{ user.name }}</h2>
@@ -54,7 +51,7 @@
             </div>
         </aside>
 
-        <main class="workflow-panel dashboard-section">
+        <main class="workflow-panel">
             {% if not profile_is_complete %}
             <div class="section-heading">
                 <h2>Complete your profile first</h2>
@@ -85,14 +82,14 @@
                         <p class="dashboard-help">Leave unused invoices blank. Receipts and proofs of payment can total up to {{ batch_limit }} per batch.</p>
                     </div>
 
-                    <div class="forms-container forms-stack">
+                    <div class="forms-stack">
                         {% for form_num in range(1, max_forms + 1) %}
                         {{ invoice_card(form_num) }}
                         {% endfor %}
                     </div>
 
                     <div class="dashboard-actions">
-                        <button type="submit" id="submit-all-btn" class="button button--primary btn btn-large">
+                        <button type="submit" id="submit-all-btn" class="button button--primary">
                             Submit All Purchase Requests
                         </button>
                     </div>

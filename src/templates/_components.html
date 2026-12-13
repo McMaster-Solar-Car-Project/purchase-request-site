@@ -1,13 +1,13 @@
-{% macro notice(message, kind, extra_class="") -%}
+{% macro notice(message, kind) -%}
 {% if message %}
-<div class="notice notice--{{ kind }}{% if extra_class %} {{ extra_class }}{% endif %}">
+<div class="notice notice--{{ kind }}">
     {{ message }}
 </div>
 {% endif %}
 {%- endmacro %}
 
-{% macro profile_warning(extra_class="") -%}
-<div class="notice notice--warning {{ extra_class }}">
+{% macro profile_warning() -%}
+<div class="notice notice--warning">
     Your profile is incomplete. Update your information before starting a purchase request.
     <a href="/edit-profile">Edit Information</a>
 </div>

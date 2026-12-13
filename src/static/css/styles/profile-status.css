@@ -49,12 +49,6 @@
   border-radius: var(--radius-sm);
 }
 
-.document-preview object {
-  width: 100%;
-  height: 270px;
-  border-radius: var(--radius-sm);
-}
-
 .muted-copy {
   margin: 0.7rem 0 0;
   font-size: 0.9rem;
@@ -72,18 +66,6 @@
 .status-card {
   display: grid;
   gap: 1rem;
-}
-
-.status-list {
-  display: grid;
-  gap: 0.6rem;
-  margin: 0.8rem 0 0;
-  padding-left: 1.1rem;
-  color: var(--muted);
-}
-
-.status-list strong {
-  color: var(--ink);
 }
 
 .meta-row {
