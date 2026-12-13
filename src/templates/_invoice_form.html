@@ -21,16 +21,16 @@
         <input type="number" name="item_total_{{ form_num }}_{{ item_num }}" readonly placeholder="0.00" class="field-control total-field">
     </label>
     <div class="item-actions">
-        <button type="button" class="button button--remove btn-remove" data-action="remove-item">Remove</button>
+        <button type="button" class="button button--remove" data-action="remove-item">Remove</button>
     </div>
 </div>
 {%- endmacro %}
 
 {% macro upload_field(form_num, field_name, label, filename_id, help_text, file_limit) -%}
-<div class="form-group field">
+<div class="field">
     <label for="{{ field_name }}_{{ form_num }}" class="field-label">{{ label }}</label>
     <div class="custom-file-upload">
-        <div class="file-drop-area upload-zone">
+        <div class="upload-zone">
             <input type="file" id="{{ field_name }}_{{ form_num }}" name="{{ field_name }}_{{ form_num }}" accept=".pdf,.jpg,.jpeg,.png,.gif" data-filename-id="{{ filename_id }}-{{ form_num }}"
                    aria-describedby="{{ field_name }}_{{ form_num }}-help {{ field_name }}_{{ form_num }}-error" class="file-input-overlay">
             <p class="drop-text">
@@ -41,78 +41,74 @@
         </div>
         <span class="file-name" id="{{ filename_id }}-{{ form_num }}">No file chosen</span>
     </div>
-    <small id="{{ field_name }}_{{ form_num }}-help" class="field-help file-help">{{ help_text }} Up to {{ file_limit }} per file.</small>
+    <small id="{{ field_name }}_{{ form_num }}-help" class="field-help">{{ help_text }} Up to {{ file_limit }} per file.</small>
     <small id="{{ field_name }}_{{ form_num }}-error" class="upload-error" aria-live="polite"></small>
 </div>
 {%- endmacro %}
 
 {% macro invoice_card(form_num) -%}
-<div class="invoice-card form-accordion" data-form="{{ form_num }}">
-    <div class="invoice-header form-accordion-header" data-action="toggle-form">
-        <div>
-            <h3>Invoice {{ form_num }}</h3>
-        </div>
-        <div class="form-header-actions invoice-actions">
-            <button type="button" class="button button--clear btn-clear" data-action="clear-form" data-form="{{ form_num }}" title="Clear this form">Clear</button>
-            <button type="button" class="form-toggle toggle-glyph" data-role="accordion-toggle" aria-label="Invoice {{ form_num }}" aria-controls="form-{{ form_num }}" aria-expanded="false">+</button>
+<div class="invoice-card" data-form="{{ form_num }}">
+    <div class="invoice-header" data-action="toggle-form">
+        <h3>Invoice {{ form_num }}</h3>
+        <div class="invoice-actions">
+            <button type="button" class="button button--clear" data-action="clear-form" data-form="{{ form_num }}" title="Clear this form">Clear</button>
+            <button type="button" class="toggle-glyph" data-role="accordion-toggle" aria-label="Invoice {{ form_num }}" aria-controls="form-{{ form_num }}" aria-expanded="false">+</button>
         </div>
     </div>
-    <div class="invoice-content form-accordion-content" id="form-{{ form_num }}" hidden></div>
+    <div class="invoice-content" id="form-{{ form_num }}" hidden></div>
 </div>
 {%- endmacro %}
 
 {% macro amount_field(form_num, field_name, label, help_text, readonly=false, recalculate=false) -%}
 {% set id = field_name ~ "_" ~ form_num %}
-<div class="form-row">
-    <div class="form-group field">
-        <label for="{{ id }}" class="field-label">{{ label }}</label>
-        <input type="number" id="{{ id }}" name="{{ id }}" min="0" step="0.00000001" placeholder="0.00"
-               {% if readonly %}readonly{% endif %} {% if recalculate %}data-action="recalc-total"{% endif %}
-               class="field-control{% if readonly %} total-field{% endif %}">
-        <small class="field-help financial-help">{{ help_text }}</small>
-    </div>
+<div class="field">
+    <label for="{{ id }}" class="field-label">{{ label }}</label>
+    <input type="number" id="{{ id }}" name="{{ id }}" min="0" step="0.00000001" placeholder="0.00"
+           {% if readonly %}readonly{% endif %} {% if recalculate %}data-action="recalc-total"{% endif %}
+           class="field-control{% if readonly %} total-field{% endif %}">
+    <small class="field-help">{{ help_text }}</small>
 </div>
 {%- endmacro %}
 
 {% macro invoice_fields(form_num, max_items_per_form, file_limit) -%}
 <div class="reimbursement-form">
     <div class="invoice-grid">
-        <div class="form-group field">
+        <div class="field">
             <label for="vendor_name_{{ form_num }}" class="field-label">Vendor/Store Name</label>
             <input type="text" id="vendor_name_{{ form_num }}" name="vendor_name_{{ form_num }}" placeholder="Enter the vendor or store" class="field-control">
         </div>
 
-        <div class="form-group field">
+        <div class="field">
             <label for="purchase_date_{{ form_num }}" class="field-label">Purchase Date</label>
             <input type="date" id="purchase_date_{{ form_num }}" name="purchase_date_{{ form_num }}" class="field-control">
-            <small class="field-help file-help">Date the invoice items were purchased</small>
+            <small class="field-help">Date the invoice items were purchased</small>
         </div>
 
-        <div class="form-group field">
+        <div class="field">
             <label for="currency_{{ form_num }}" class="field-label">Currency</label>
             <select id="currency_{{ form_num }}" name="currency_{{ form_num }}" data-action="currency-select" class="field-control">
                 <option value="CAD">CAD - Canadian Dollar</option>
                 <option value="USD">USD - US Dollar</option>
             </select>
-            <small class="field-help file-help">Select the currency used for this purchase</small>
+            <small class="field-help">Select the currency used for this purchase</small>
         </div>
     </div>
 
     <div class="upload-grid">
         {{ upload_field(form_num, "invoice_file", "Upload Invoice/Receipt", "invoice-filename", "PDF, JPG, PNG, or GIF.", file_limit) }}
 
-        <div class="proof-of-payment-section" data-currency-section="USD" hidden>
+        <div data-currency-section="USD" hidden>
             {{ upload_field(form_num, "proof_of_payment", "Proof of Payment", "payment-filename", "For USD purchases, attach a bank transaction or payment confirmation as PDF, JPG, PNG, or GIF.", file_limit) }}
         </div>
     </div>
 
-    <div class="request-panel items-section">
+    <div class="request-panel">
         <div class="panel-heading">
             <div>
                 <h4>Item Details</h4>
                 <small class="items-help">Add the items you purchased, up to {{ max_items_per_form }} items.</small>
             </div>
-            <button type="button" class="button button--secondary btn-secondary" data-action="add-item">Add Item</button>
+            <button type="button" class="button button--secondary" data-action="add-item">Add Item</button>
         </div>
 
         <div id="items-container-{{ form_num }}" class="items-container">
@@ -120,40 +116,36 @@
         </div>
     </div>
 
-    <div class="request-panel total-section">
+    <div class="request-panel">
         <div class="panel-heading">
             <h4>Financial Summary</h4>
         </div>
 
-        <div class="financial-breakdown financial-grid" data-currency-section="CAD">
+        <div class="financial-grid" data-currency-section="CAD">
             {{ amount_field(form_num, "subtotal_amount", "Subtotal (CAD)", "Calculated from item totals", readonly=true) }}
 
             {{ amount_field(form_num, "discount_amount", "Discount (CAD)", "Coupons, discounts, or rebates", recalculate=true) }}
 
-            <div class="form-row">
-                <div class="form-group field">
-                    <label for="hst_gst_amount_{{ form_num }}" class="field-label">HST/GST (CAD) <span data-tax-required hidden>*</span></label>
-                    <input type="number" id="hst_gst_amount_{{ form_num }}" name="hst_gst_amount_{{ form_num }}" min="0" step="0.00000001" placeholder="0.00" data-action="recalc-total" class="field-control">
-                    <small class="field-help financial-help">Harmonized Sales Tax / Goods and Services Tax<span data-tax-required-help hidden> (required when items are added)</span></small>
-                </div>
+            <div class="field">
+                <label for="hst_gst_amount_{{ form_num }}" class="field-label">HST/GST (CAD) <span data-tax-required hidden>*</span></label>
+                <input type="number" id="hst_gst_amount_{{ form_num }}" name="hst_gst_amount_{{ form_num }}" min="0" step="0.00000001" placeholder="0.00" data-action="recalc-total" class="field-control">
+                <small class="field-help">Harmonized Sales Tax / Goods and Services Tax<span data-tax-required-help hidden> (required when items are added)</span></small>
             </div>
 
             {{ amount_field(form_num, "shipping_amount", "Shipping and Handling (CAD)", "Shipping, delivery, and handling fees", recalculate=true) }}
         </div>
 
-        <div class="financial-breakdown financial-grid" data-currency-section="USD" hidden>
+        <div class="financial-grid" data-currency-section="USD" hidden>
             {{ amount_field(form_num, "us_subtotal", "US Subtotal (USD)", "Calculated from item costs", readonly=true) }}
 
             {{ amount_field(form_num, "us_additional_fees", "Additional Fees (USD)", "Taxes, tariffs, shipping, or other fees") }}
         </div>
 
-        <div class="form-row total-row">
-            <div class="form-group field">
-                <label for="total_cad_amount_{{ form_num }}" class="field-label"><span data-currency-section="CAD">Total Reimbursement Amount</span><span data-currency-section="USD" hidden>Canadian Amount</span> (CAD)</label>
-                <input type="number" id="total_cad_amount_{{ form_num }}" name="total_cad_amount_{{ form_num }}" readonly min="0" step="0.00000001" placeholder="0.00" class="field-control total-field total-output">
-                <small class="field-help financial-help" data-currency-section="CAD">Calculated as subtotal minus discount plus tax and shipping</small>
-                <small class="field-help financial-help" data-currency-section="USD" hidden>Equivalent amount in Canadian dollars for reimbursement</small>
-            </div>
+        <div class="field total-row">
+            <label for="total_cad_amount_{{ form_num }}" class="field-label"><span data-currency-section="CAD">Total Reimbursement Amount</span><span data-currency-section="USD" hidden>Canadian Amount</span> (CAD)</label>
+            <input type="number" id="total_cad_amount_{{ form_num }}" name="total_cad_amount_{{ form_num }}" readonly min="0" step="0.00000001" placeholder="0.00" class="field-control total-field total-output">
+            <small class="field-help" data-currency-section="CAD">Calculated as subtotal minus discount plus tax and shipping</small>
+            <small class="field-help" data-currency-section="USD" hidden>Equivalent amount in Canadian dollars for reimbursement</small>
         </div>
     </div>
 </div>

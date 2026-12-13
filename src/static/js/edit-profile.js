@@ -25,10 +25,3 @@ form.addEventListener("submit", event => {
 for (const input of form.querySelectorAll('input[type="file"][data-filename-id]')) {
     input.addEventListener("change", () => updateFileName(input, input.dataset.filenameId));
 }
-
-const error = new URLSearchParams(location.search).get("error");
-if (error === "default_values") {
-    alert("⚠️ Default values must be changed before saving your profile.");
-} else if (error === "update_failed") {
-    alert("⚠️ Could not update profile. Ensure signature is a valid image and void cheque is a valid PDF.");
-}

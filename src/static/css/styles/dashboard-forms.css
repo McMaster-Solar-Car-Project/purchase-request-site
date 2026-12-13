@@ -96,10 +96,6 @@
   font-weight: 500;
 }
 
-.dashboard-page [hidden] {
-  display: none;
-}
-
 .section-heading {
   display: flex;
   align-items: end;
@@ -379,7 +375,7 @@
   padding: 0.85rem;
 }
 
-.item-row:only-child .btn-remove {
+.item-row:only-child .button--remove {
   display: none;
 }
 
@@ -407,9 +403,4 @@
   border-top: 1px solid var(--line);
   margin-top: 1.2rem;
   padding-top: 1.2rem;
-}
-
-.submit-note {
-  margin: 0;
-  font-weight: 800;
 }

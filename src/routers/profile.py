@@ -36,6 +36,7 @@ def edit_profile_get(
     signature_limit = format_upload_size(settings.max_signature_upload_bytes)
     cheque_limit = format_upload_size(settings.max_void_cheque_upload_bytes)
     messages = {
+        "update_failed": "We couldn't save your profile. Check your details, signature image and void cheque PDF.",
         "signature_too_large": f"Choose a signature image of {signature_limit} or less.",
         "void_cheque_too_large": f"Choose a void cheque PDF of {cheque_limit} or less.",
     }
