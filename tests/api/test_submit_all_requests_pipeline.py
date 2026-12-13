@@ -214,6 +214,18 @@ def test_report_exception_removes_session_before_delivery(pipeline):
     assert not any(pipeline.settings.sessions_root.iterdir())
 
 
+def test_long_vendor_is_preserved_in_report_and_shortened_for_files(pipeline):
+    vendor = "A" * 250
+    pipeline.drive.upload_session_folder.return_value = False
+    assert (
+        pipeline.submit(invoice(vendor_name=vendor), receipt())
+        == "/dashboard?error=submission_needs_review"
+    )
+    assert pipeline.invoices[0].vendor_name == vendor
+    folder = Path(pipeline.purchase.call_args.args[2])
+    assert next(folder.glob("1_*.pdf")).read_bytes() == b"%PDF-one"
+
+
 def test_recalculates_cad_from_items_and_fees(pipeline):
     data = invoice(
         subtotal_amount="1",
@@ -243,7 +255,7 @@ def test_recalculates_usd_subtotal_from_items(pipeline):
     ) | item(price="80.123")
     assert pipeline.submit(data, receipt() | proof()) == "/success"
     purchase = pipeline.invoices[0]
-    assert purchase.us_subtotal == Decimal("80.12")
+    assert purchase.subtotal_amount == Decimal("80.12")
     assert purchase.us_total == Decimal("100.12")
     assert purchase.total_cad_amount == Decimal("135")
 

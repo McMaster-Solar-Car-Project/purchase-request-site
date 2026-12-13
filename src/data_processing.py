@@ -1,6 +1,6 @@
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -38,7 +38,7 @@ def _template_workbook(
     template_path: str | Path,
     output_path: str | Path,
     receipt_names: set[str] | None = None,
-) -> Iterator[Workbook]:
+) -> Generator[Workbook]:
     """Load a fresh template and remove partial output if generation fails."""
     with closing(load_workbook(template_path)) as workbook:
         if receipt_names is not None:
@@ -182,7 +182,7 @@ def create_purchase_request(
 
             if form.is_usd:
                 ws["D7"] = float(round(form.exchange_rate, 4))
-                ws["F59"] = float(form.us_subtotal)
+                ws["F59"] = float(form.subtotal_amount)
                 ws["F60"] = float(form.us_additional_fees)
                 ws["F61"] = float(form.us_total)
             else:

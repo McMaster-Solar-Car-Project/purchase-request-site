@@ -39,7 +39,6 @@ router = APIRouter(tags=["dashboard"])
 @router.get("/dashboard")
 def dashboard(
     request: Request,
-    updated: bool = False,
     error: str | None = None,
     db: Session = Depends(get_db),
     authenticated_email: str = Depends(get_authenticated_user_email),
@@ -61,12 +60,12 @@ def dashboard(
         "too_many_items": f"Each invoice can include up to {MAX_ITEMS_PER_FORM} items.",
         "below_minimum": "Total Canadian amount must be at least "
         f"${settings.minimum_total_cad_amount:.2f} CAD.",
-        "invalid_submission": "Please check the highlighted purchase request details and try again.",
+        "invalid_submission": "Check each invoice date, currency, receipt and proof of payment.",
         "invalid_file": "Upload a valid PDF, PNG, JPG, JPEG, or GIF document.",
         "file_too_large": f"Choose a smaller invoice or proof of payment. Each file can be up to {file_limit}.",
         "batch_too_large": f"The files in this batch exceed {batch_limit} in total. Replace one or more with smaller files.",
         "profile_documents_failed": "We couldn't attach your signature or void cheque. Your batch hasn't been sent. Try submitting again.",
-        "processing_failed": "We couldn't generate the reports. Your batch hasn't been sent to finance. "
+        "processing_failed": "We couldn't prepare the batch. Your batch hasn't been sent to finance. "
         "Try again or contact finance if this keeps happening.",
         "submission_needs_review": "Your submission needs attention. Check with finance before submitting again.",
         "submission_processing": "This batch is already being processed. Do not submit it again.",
@@ -80,7 +79,6 @@ def dashboard(
             "title": "Purchase Request Site",
             "user": user,
             "error_message": error_message,
-            "profile_updated": updated and not error_message,
             "profile_is_complete": is_user_profile_complete(user),
             "max_items_per_form": MAX_ITEMS_PER_FORM,
             "max_forms": MAX_FORMS,
@@ -117,6 +115,22 @@ def draft_submission_status(
     )
 
 
+def _submission_redirect(
+    status: str, draft_id: str | None, error_code: str | None = None
+) -> RedirectResponse:
+    if status == "succeeded":
+        url = f"/success?submission_id={draft_id}" if draft_id else "/success"
+    elif status == "rejected":
+        if error_code == "user_not_found":
+            raise HTTPException(status_code=404, detail="User not found")
+        url = f"/dashboard?error={error_code}" if error_code else "/dashboard"
+    elif status == "processing":
+        url = "/dashboard?error=submission_processing"
+    else:
+        url = "/dashboard?error=submission_needs_review"
+    return RedirectResponse(url, status_code=303)
+
+
 @router.post("/submit-all-requests")
 async def submit_all_requests(
     request: Request,
@@ -141,35 +155,25 @@ async def submit_all_requests(
                 str(form_data.get("draft_owner_id", "")),
             )
             if not claim.claimed:
-                redirect = {
-                    "succeeded": f"/success?submission_id={draft_id}",
-                    "processing": "/dashboard?error=submission_processing",
-                }.get(claim.status, "/dashboard?error=submission_needs_review")
-                return RedirectResponse(redirect, status_code=303)
+                return _submission_redirect(claim.status, draft_id)
+
         request.session.pop("download_info", None)
+        # An interrupted delivery may already have reached finance.
+        status = "needs_review"
         try:
             result = await process_submission_workflow(form_data, authenticated_email)
-        except Exception:
+            status = result.status
+        finally:
             if claim and draft_id:
                 await run_in_threadpool(
-                    finish_submission, claim.user_id, draft_id, "needs_review"
+                    finish_submission, claim.user_id, draft_id, status
                 )
-            raise
-        if claim and draft_id:
-            await run_in_threadpool(
-                finish_submission, claim.user_id, draft_id, result.submission_status
-            )
-        if result.submission_status == "succeeded":
+
+        if result.status == "succeeded":
             log_user_activity(PURCHASE_REQUEST_SUBMITTED, authenticated_email)
-            if result.download_info is not None:
+            if result.download_info:
                 request.session["download_info"] = {
                     **result.download_info,
                     "submission_id": draft_id,
                 }
-        url = result.redirect_url
-        if draft_id:
-            if result.submission_status == "succeeded":
-                url = f"/success?submission_id={draft_id}"
-            elif result.submission_status == "needs_review":
-                url = "/dashboard?error=submission_needs_review"
-        return RedirectResponse(url=url, status_code=303)
+        return _submission_redirect(result.status, draft_id, result.error_code)

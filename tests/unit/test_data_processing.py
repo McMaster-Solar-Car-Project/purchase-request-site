@@ -18,32 +18,21 @@ from src.models.submissions import Invoice, SubmissionLineItem
 from src.models.user_info import SubmissionUserInfo
 
 
-def _make_form(**overrides) -> Invoice:
-    """Build an Invoice with sensible defaults for tests."""
-    defaults = {
-        "form_number": 1,
-        "vendor_name": "Vendor",
-        "purchase_date": date(2024, 1, 15),
-        "is_usd": False,
-        "invoice_filename": "invoice.pdf",
-        "invoice_file_location": "/tmp/invoice.pdf",
-        "proof_of_payment_filename": None,
-        "proof_of_payment_location": None,
-        "subtotal_amount": Decimal("0"),
-        "discount_amount": Decimal("0"),
-        "hst_gst_amount": Decimal("0"),
-        "shipping_amount": Decimal("0"),
-        "total_cad_amount": Decimal("0"),
-        "us_subtotal": Decimal("0"),
-        "us_additional_fees": Decimal("0"),
-        "items": [
-            SubmissionLineItem(
-                name="Item", usage="Test", quantity=1, unit_price=Decimal("1")
-            )
-        ],
-    }
-    defaults.update(overrides)
-    return Invoice.model_validate(defaults)
+def _make_form(price: str = "1", **overrides) -> Invoice:
+    return Invoice.model_validate(
+        {
+            "form_number": 1,
+            "vendor_name": "Vendor",
+            "purchase_date": date(2024, 1, 15),
+            "is_usd": False,
+            "items": [
+                SubmissionLineItem(
+                    name="Item", usage="Test", quantity=1, unit_price=Decimal(price)
+                )
+            ],
+            **overrides,
+        }
+    )
 
 
 def _make_user_info() -> SubmissionUserInfo:
@@ -97,9 +86,8 @@ def test_populate_expense_rows_supports_cad_and_usd() -> None:
             vendor_name="CAD Vendor",
             purchase_date=date(2024, 1, 15),
             is_usd=False,
-            subtotal_amount=120.0,
+            price="120",
             discount_amount=20.0,
-            total_cad_amount=113.0,
             hst_gst_amount=13.0,
         ),
         _make_form(
@@ -107,11 +95,9 @@ def test_populate_expense_rows_supports_cad_and_usd() -> None:
             vendor_name="USD Vendor",
             purchase_date=date(2024, 2, 20),
             is_usd=True,
-            proof_of_payment_filename="proof.pdf",
-            proof_of_payment_location="/tmp/proof.pdf",
-            us_subtotal=80.0,
+            price="80",
             us_additional_fees=20.0,
-            total_cad_amount=135.0,
+            paid_cad=135.0,
         ),
     ]
 
@@ -166,11 +152,9 @@ def test_create_purchase_request_supports_fifty_item_template_rows(
         [
             _make_form(
                 items=items,
-                subtotal_amount=125.0,
                 discount_amount=20.0,
                 hst_gst_amount=16.25,
                 shipping_amount=10.0,
-                total_cad_amount=151.25,
             )
         ],
         str(tmp_path),
@@ -189,10 +173,11 @@ def test_create_purchase_request_supports_fifty_item_template_rows(
         assert _as_date(ws["B1"].value) == date(2024, 1, 15)
         assert ws["B1"].number_format == "yyyy-mm-dd"
         assert ws["B67"].value == "123 Main St"
-        assert ws["F59"].value == 105.0
+        subtotal = sum(item.total for item in items)
+        assert ws["F59"].value == subtotal - 20
         assert ws["F60"].value == 16.25
         assert ws["F61"].value == 10.0
-        assert ws["F62"].value == 151.25
+        assert ws["F62"].value == subtotal - 20 + Decimal("16.25") + 10
 
         for index, item in enumerate(items, start=EXCEL_ITEM_START_ROW):
             assert ws[f"B{index}"].value == item.name
@@ -227,16 +212,15 @@ def test_create_purchase_request_deletes_unsubmitted_receipt_sheets(
             _make_form(
                 form_number=1,
                 vendor_name="First Vendor",
-                items=_make_items(1),
-                subtotal_amount=125.0,
+                price="125",
                 discount_amount=20.0,
             ),
             _make_form(
                 form_number=3,
                 vendor_name="Third Vendor",
-                items=_make_items(2),
+                paid_cad=110,
                 is_usd=True,
-                us_subtotal=80.0,
+                price="80",
             ),
         ],
         str(tmp_path),
@@ -274,10 +258,9 @@ def test_create_purchase_request_populates_receipt25_and_removes_unused_sheets(
             _make_form(
                 form_number=25,
                 vendor_name="Vendor 25",
-                subtotal_amount=200.0,
+                price="200",
                 hst_gst_amount=26.0,
                 shipping_amount=5.0,
-                total_cad_amount=231.0,
             )
         ],
         str(tmp_path),
@@ -351,8 +334,7 @@ def test_create_expense_report_supports_twenty_five_rows_and_hides_unused(
         _make_form(
             form_number=form_number,
             vendor_name=f"Vendor {form_number}",
-            subtotal_amount=100.0 + form_number,
-            total_cad_amount=113.0 + form_number,
+            price=str(100 + form_number),
             hst_gst_amount=13.0,
         )
         for form_number in range(1, form_count + 1)
