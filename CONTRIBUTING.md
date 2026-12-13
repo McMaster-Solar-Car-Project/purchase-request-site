@@ -98,14 +98,21 @@ git checkout -b fix/issue-description
 - Add comments for complex logic
 - Update documentation if necessary
 
-### 3. Test Your Changes
+### 3. Test your changes
+
+The unit and API tests use SQLite and mock Google services. You can run them without Docker, a local `.env` file or credentials.
 
 ```bash
-# Run docker compose locally and test the funcionality of your changes
-docker compose --env-file .env up --build
-# and the following command to run local tests
-uv run pytest
+uv run pytest tests/unit tests/api
 ```
+
+The browser tests use an installed copy of Chrome.
+
+```bash
+uv run --with playwright==1.65.3 pytest tests/browser
+```
+
+Run `uv run pytest tests/integration` with Google settings exported in the shell to check the test destinations. Set `RUN_LIVE_PIPELINE_TEST=1` only when you intend to upload a test batch to Drive and append a test row to Sheets.
 
 ### 4. Commit Your Changes
 

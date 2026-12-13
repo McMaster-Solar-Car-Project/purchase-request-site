@@ -104,3 +104,18 @@ def test_policy_settings_accept_environment_style_values() -> None:
     assert settings.minimum_total_cad_amount == Decimal("125.50")
     assert settings.max_upload_file_bytes == 1024
     assert settings.max_submission_upload_bytes == 4096
+
+
+def test_offline_settings_defer_google_validation_until_startup() -> None:
+    settings = _settings(GOOGLE_SETTINGS__PRIVATE_KEY="")
+    with pytest.raises(ValueError, match="google_settings_private_key"):
+        settings.require_google_settings()
+
+
+def test_production_still_requires_google_credentials() -> None:
+    with pytest.raises(ValidationError, match="google_settings_private_key"):
+        _settings(
+            "production",
+            SESSION_SECRET="stable-production-secret-123456789",
+            GOOGLE_SETTINGS__PRIVATE_KEY="",
+        )

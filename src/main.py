@@ -35,8 +35,11 @@ HEALTH_PATH_PREFIX = "/health"
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     """Run app startup/shutdown work outside module import."""
     logger.info(f"Started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    get_settings().sessions_root.mkdir(parents=True, exist_ok=True)
-    configure_sentry(get_settings().sentry_dsn)
+    settings = get_settings()
+    if settings.is_testing:
+        settings.require_google_settings()
+    settings.sessions_root.mkdir(parents=True, exist_ok=True)
+    configure_sentry(settings.sentry_dsn)
     try:
         await run_in_threadpool(init_database)
         yield
