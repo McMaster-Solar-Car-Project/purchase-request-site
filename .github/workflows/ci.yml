@@ -61,8 +61,6 @@ jobs:
         run: uv run pytest -vv tests/integration
       - name: Run browser tests in Chrome
         run: |
-          npm ci
-          npm run build:css
           google-chrome --version
           uv run --frozen --with playwright==1.65.3 pytest -vv tests/browser
       # Check YAML formatting (pull request only)

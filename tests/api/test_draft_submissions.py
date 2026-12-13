@@ -22,7 +22,7 @@ def test_dashboard_uses_versioned_assets_instead_of_cached_legacy_urls(site):
     page = client.get("/dashboard")
     assert page.status_code == 200
     assert f'src="{STATIC_ASSET_PREFIX}/js/dashboard.js"' in page.text
-    assert f'href="{STATIC_ASSET_PREFIX}/css/output.css"' in page.text
+    assert f'href="{STATIC_ASSET_PREFIX}/css/styles.css"' in page.text
     assert 'src="/static/js/dashboard.js"' not in page.text
 
 

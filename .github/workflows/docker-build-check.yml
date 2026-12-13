@@ -18,8 +18,9 @@ jobs:
         run: docker build -t purchase-request-site:${{ github.sha }} .
       - name: Start the app against PostgreSQL
         run: |
-          docker run -d --name purchase-request --network "${{ job.services.postgres.network }}" \
+          docker run -d --name purchase-request -p 127.0.0.1:8000:8000 \
+            --network "${{ job.services.postgres.network }}" \
             --env-file .env.example -e DATABASE_URL=postgresql://postgres@postgres/postgres \
             purchase-request-site:${{ github.sha }}
-          docker exec purchase-request curl -fsS --retry 20 --retry-delay 1 --retry-all-errors \
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors \
             http://127.0.0.1:8000/health || { docker logs purchase-request; exit 1; }

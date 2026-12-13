@@ -65,3 +65,8 @@ build.ps1
 *.dmg
 
 img/
+
+# Artifacts from older local builds
+node_modules/
+src/static/css/output.css
+.coverage
