@@ -1,128 +1,318 @@
-.claims { width: min(94vw, 1150px); }
-.claims h2 { font-size: 1.4rem; }
+/* Draft and review */
+.claims {
+  --gutter: 1.5rem;
+  --gap: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.claims h2 { font-size: 1.25rem; }
+.claims h3 { font-size: 1rem; }
 .claims button, .purchase summary { cursor: pointer; }
 .claims button:disabled { cursor: not-allowed; }
-.claim-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(16rem, 29%); align-items:start; gap:1.4rem; }
-.claim-tools { display:flex; align-items:center; gap:.8rem; flex-wrap:wrap; justify-content:space-between; }
-.claim-ledger, .claim-total, .claim-alert, .review-line, .history-table {
-    min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:12px;
+#claim-title:focus { outline: none; }
+#draft-status { color: var(--muted); font-size: 0.875rem; }
+#draft-status.saved { color: var(--success); }
+
+.claim-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(17rem, 28%);
+  align-items: start;
+  gap: var(--gutter);
 }
-.claim-total, .review-line, .claim-alert, .claim-owner { padding:1.35rem; }
-.ledger-heading, .ledger-footer { padding:1rem 1.3rem; }
-.ledger-footer { border-top:1px solid var(--line); min-height:4rem; font-size:.9rem; color:var(--accent-cool); }
-#count { margin-left:.35rem; font:700 1rem var(--font-mono); color:var(--subtle); }
-#empty { border-top:1px dashed var(--line); text-align:center; padding:clamp(2rem,7vw,5rem) 1rem; }
-#empty svg { color:var(--accent); transform:rotate(-7deg); }
-#empty h3 { margin:.9rem 0 .4rem; font-size:1.4rem; }
-#empty p { color:var(--muted); max-width:23rem; margin:auto; }
-.text-button, .claim-owner a, .saved-file a { color:var(--accent-cool); font-weight:700; font-size:.92rem; text-decoration:underline; text-underline-offset:.22em; }
-.text-button { min-height:44px; padding:.4rem 0; }
-.danger, .field-error, .delivery.needs_review { color:var(--danger); }
-.claim-side { position:sticky; top:1.25rem; }
-.claim-total { background:linear-gradient(140deg,#393224,#22231e 65%); border-color:color-mix(in srgb,var(--accent),transparent 54%); }
-.sum { font:700 clamp(1.6rem,3.2vw,2.45rem) var(--font-mono); letter-spacing:-.035em; margin:.6rem 0 .8rem; overflow-wrap:anywhere; }
-.sum small { font:700 .92rem var(--font-body); letter-spacing:0; color:var(--muted); }
-.claim-total progress { width:100%; height:8px; display:block; margin-bottom:.65rem; accent-color:var(--accent); border-radius:16px; overflow:hidden; }
-.claim-total progress::-webkit-progress-bar { background:#514e42; }
-.claim-total progress::-webkit-progress-value { background:var(--accent); }
-#remaining { font-weight:700; }
-.claims .limit, #readiness, .claim-owner p:not(.eyebrow), .history-note, .review-line p, .when, .reference { color:var(--muted); font-size:.9rem; overflow-wrap:anywhere; }
-.claim-total .limit { margin-top:.5rem; }
-.claim-total .button { margin-top:1.2rem; }
-#readiness:not(:empty) { margin-top:.6rem; }
-.claim-owner, .review-line, .history-row { overflow-wrap:anywhere; }
-.claim-owner h3 { margin:.25rem 0; }
-.claim-owner a { display:inline-block; margin-top:.5rem; }
-.claim-alert { margin-bottom:1rem; border-color:var(--accent); }
-.claim-alert .claim-tools { justify-content:start; margin-top:.65rem; }
-.claim-alert button { margin-top:.6rem; }
-.purchase { border-top:1px solid var(--line); }
-.purchase[open] { background:#1d201c; }
-.purchase summary { display:grid; grid-template-columns:2.4rem 1fr auto 1.3rem; align-items:center; padding:1.12rem 1.3rem; gap:.36rem .72rem; list-style:none; }
-.purchase summary::-webkit-details-marker { display:none; }
-.purchase summary:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.ordinal { color:var(--subtle); font:700 .95rem var(--font-mono); }
-.vendor,.when { display:block; overflow-wrap:anywhere; }
-.vendor { font-size:1.08rem; }
-.completion { grid-column:2/4; font-size:.84rem; font-weight:700; color:var(--warning); }
-.complete .completion, .delivery.delivered { color:var(--success); }
-.amount, .claim-number { font:700 1rem var(--font-mono); overflow-wrap:anywhere; }
-.chevron { grid-column:4; grid-row:1; width:.62rem; height:.62rem; border:solid var(--accent); border-width:0 2px 2px 0; transform:rotate(45deg); justify-self:end; }
-.purchase[open] .chevron { transform:rotate(225deg); }
-.entry { padding:0 1.3rem 1rem; display:grid; gap:1rem; }
-.vendor-fields,.fees,.evidence-grid,.purchase-line { display:grid; gap:.8rem; align-items:start; }
-.vendor-fields { grid-template-columns:minmax(0,1fr) minmax(10rem,.7fr) 6rem; }
-.fees, .evidence-grid { grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr)); }
-.entry-field { display:block; min-width:0; }
-.entry .field-control { background-color:#292c27; min-width:0; font-size:1rem; }
-.entry .field-control[aria-invalid="true"] { border-color:var(--danger); }
-.field-error { display:block; font-size:.85rem; margin-top:.3rem; }
-.field-error:empty { display:none; }
-.purchase-line { grid-template-columns:1.2fr 1.4fr .62fr .86fr 1.9rem; gap:.55rem; }
-.purchase-line + .purchase-line { padding-top:.75rem; }
-.purchase-line button { margin-top:1.55rem; font-size:1.5rem; text-decoration:none; }
-.purchase-line:only-child button { visibility:hidden; }
-.entry .claim-tools { padding-top:.65rem; border-top:1px solid var(--line); }
-.line-sum { text-align:right; color:var(--muted); font-size:.9rem; }
-.evidence { min-width:0; }
-.evidence label { border:1px dashed var(--line-strong); display:block; position:relative; padding:.9rem; border-radius:var(--radius); text-align:center; }
-.evidence label:focus-within,.evidence label:hover,.evidence label.drag { outline:2px solid var(--accent); background:rgba(242,184,75,.06); }
-.evidence input { width:100%; height:100%; position:absolute; inset:0; opacity:0; cursor:pointer; }
-.choose-file { font-weight:700; color:var(--accent-cool); }
-.evidence .limit { display:block; margin-top:.25rem; }
-.saved-file { display:flex; gap:1rem; align-items:center; justify-content:space-between; }
-.saved-file a { overflow-wrap:anywhere; }
-.review-line { margin-bottom:.7rem; }
-.review-line ul { padding: .6rem 0 .6rem 1rem; }
-.history-note { margin-bottom:1.3rem; font-size:1rem; }
-.history-table { padding:.25rem 1.25rem; margin-bottom:1rem; }
-.history-empty { padding-block:1.5rem; }
-.history-row { display:grid; grid-template-columns:minmax(0,2fr) 1fr 1.25fr 12rem; align-items:center; gap:1.2rem; padding:1.15rem 0; }
-.history-row+.history-row { border-top:1px solid var(--line); }
-.history-row h2 { font-size:1.12rem; }
-.reference { margin-top:.35rem; }
-.reference span { display:block; font-family:var(--font-mono); font-size:.85rem; color:var(--ink); user-select:all; }
-.delivery { color:var(--accent); font-weight:700; }
-.delivery small { display:block; }
-@media (max-width:920px) {
-    .claim-layout { grid-template-columns:minmax(0,1fr); gap:1rem; }
-    .claim-side { position:static; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .history-row { grid-template-columns:1fr 1fr; }
+
+.claim-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
-@media (max-width:620px) {
-    .claims { width:calc(100% - 1.5rem); }
-    .claim-layout .button { padding:.7rem .8rem; font-size:.92rem; }
-    .claim-side,.history-row { grid-template-columns:minmax(0,1fr); }
-    .ledger-heading,.ledger-footer,.entry,.purchase summary,.claim-total,.claim-owner { padding:.9rem; }
-    .ledger-heading .button { width:auto; }
-    .claim-tools { gap:.5rem; }
-    .vendor-fields { grid-template-columns:minmax(0,1fr) 6rem; }
-    .vendor-fields label:first-child,.purchase-line label:nth-child(-n+2) { grid-column:1/-1; }
-    .purchase-line { grid-template-columns:1fr 1fr 2.5rem; }
-    .purchase-line + .purchase-line { margin-top:.8rem; border-top:1px solid var(--line); }
-    .purchase summary { grid-template-columns:1fr auto 1rem; }
-    .completion { grid-column:1/3; }
-    .chevron { grid-column:3; }
-    .ordinal { display:none; }
-    .amount { font-size:.93rem; max-width:38vw; }
-    .history-row { gap:.7rem; }
-    .claim-total { padding:1.1rem; }
+
+.claim-ledger, .claim-total, .claim-alert, #review-purchases, .history-table, #review-profile {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
-.review-line a { display:block; margin-top:.45rem; color:var(--accent-cool); text-decoration:underline; }
-#claim-title:focus { outline:none; }
-#review-total { font-size:1.55rem; }
+
+.claim-total, .claim-alert, .review-line, #review-profile { padding: var(--gutter); }
 .ledger-heading {
-    position:sticky; top:0; z-index:2; border-radius:12px 12px 0 0;
-    background:#1b1d19; gap:.45rem;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 0.875rem var(--gutter);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
-#draft-status { display:block; font-size:.86rem; color:var(--accent-cool); }
-.ledger-footer { justify-content:end; padding-block:.4rem; }
-.compact-total { display:none; }
-.purchase :is(input,select,button,summary) { scroll-margin-top:7rem; }
-@media (max-width:920px) {
-    .compact-total { display:block; width:100%; font-weight:700; font-size:.93rem; color:var(--ink); overflow-wrap:anywhere; }
-    .purchase :is(input,select,button,summary) { scroll-margin-top:9rem; }
+
+.ledger-heading small {
+  margin-left: 0.375rem;
+  font: 500 0.875rem var(--font-body);
+  color: var(--subtle);
+  white-space: nowrap;
 }
-@media (max-height:480px) {
-    .ledger-heading { position:static; }
+
+.ledger-footer {
+  border-top: 1px solid var(--line);
+  padding: 0.5rem var(--gutter);
+}
+
+#empty { text-align: center; padding: 4rem var(--gutter); }
+#empty svg { color: var(--accent); }
+#empty h3 { margin: 1rem 0 0.5rem; font-size: 1.25rem; }
+#empty p { color: var(--muted); max-width: 21rem; margin: auto; }
+
+.text-button, .claim-owner a, .saved-file a, .review-line a {
+  color: var(--accent-cool);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 44px;
+}
+
+.text-button:hover, .claims :is(.claim-owner, .saved-file, .review-line) a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.text-button:disabled { color: var(--subtle); }
+.danger, .field-error, .delivery.needs_review { color: var(--danger); }
+.claim-tools .danger { font-size: 0.875rem; font-weight: 500; }
+.claim-side, #check .claim-total { position: sticky; top: 1.5rem; min-width: 0; }
+.claim-total .sum {
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin: 0.5rem 0 0.875rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.sum small { font-size: 0.9375rem; letter-spacing: 0; color: var(--muted); }
+.claim-total progress {
+  width: 100%;
+  height: 6px;
+  display: block;
+  margin-bottom: 0.75rem;
+  accent-color: var(--progress, var(--accent));
+  border-radius: 1rem;
+  overflow: hidden;
+}
+.claim-total progress::-webkit-progress-bar { background: var(--line-strong); }
+.claim-total progress::-webkit-progress-value { background: var(--progress, var(--accent)); }
+#remaining { font-size: 0.9375rem; font-weight: 600; }
+.reached { --progress: var(--success); }
+.reached #remaining, .complete .completion, .delivery.delivered { color: var(--success); }
+.reached .limit { display: none; }
+.claims .limit, .claim-owner p, .history-note, .review-line p, .when, .reference {
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.claim-total .button { margin-top: 1rem; }
+#readiness:not(:empty) {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+.claim-owner, .review-line, .history-row { overflow-wrap: anywhere; }
+.claim-side .claim-owner { padding: 1rem 0.5rem; }
+.claim-owner strong { display: block; margin: 0.5rem 0 0.125rem; font-weight: 600; }
+.claim-alert { margin-bottom: 1rem; border-color: var(--accent); }
+.claim-alert .claim-tools { justify-content: start; margin-top: 0.75rem; }
+
+/* One summary per receipt. Keep the amount visible when the vendor is long. */
+.purchase + .purchase { border-top: 1px solid var(--line); }
+.purchase[open] { background: var(--surface-strong); }
+.purchase summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto 1rem;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding: 1rem var(--gutter);
+  min-height: 4.25rem;
+  list-style: none;
+}
+.purchase summary::-webkit-details-marker { display: none; }
+.purchase summary:hover { background: var(--surface-soft); }
+.purchase summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.purchase :is(input, select, button, a, summary) { scroll-margin-block: 5.5rem 2rem; }
+.ordinal { color: var(--subtle); font-size: 0.875rem; font-weight: 600; }
+.purchase[open] .ordinal { color: var(--accent); }
+.vendor, .when { display: block; overflow-wrap: anywhere; }
+.vendor { font-size: 1.0625rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.completion { grid-column: 3; grid-row: 1; font-size: 0.875rem; font-weight: 500; color: var(--warning); max-width: 14rem; }
+.amount, .claim-number { font-weight: 650; font-size: 1rem; overflow-wrap: anywhere; }
+.amount { grid-column: 4; max-width: 10rem; text-align: right; }
+.chevron {
+  width: 0.5625rem;
+  height: 0.5625rem;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  justify-self: center;
+  margin-top: -0.25rem;
+  transition: transform 160ms ease-out;
+}
+.purchase[open] .chevron { transform: rotate(225deg); margin-top: 0.25rem; }
+
+.entry { display: grid; gap: var(--gap); padding: 0.25rem var(--gutter) 1rem; }
+.vendor-fields, .fees, .evidence-grid, .purchase-line {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  gap: var(--gap);
+  align-items: start;
+}
+.vendor-fields { grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.65fr) 6.5rem; }
+.fees[data-currency="CAD"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.entry-field { display: block; min-width: 0; }
+.entry .field-control { min-width: 0; font-size: 1rem; height: 2.75rem; }
+.entry .field-control[aria-invalid="true"] { border-color: var(--danger); }
+.field-error { display: block; font-size: 0.875rem; margin-top: 0.375rem; }
+.field-error:empty, .line-sum:empty { display: none; }
+.purchase-line { grid-template-columns: 1.15fr 1.4fr 0.55fr 0.8fr auto; gap: 0.75rem; }
+.purchase-line:only-child { grid-template-columns: 1.15fr 1.4fr 0.55fr 0.8fr; }
+.purchase-line + .purchase-line { margin-top: var(--gap); }
+.purchase-line button { margin-top: 1.65rem; width: 44px; justify-content: center; }
+.purchase-line:only-child button { display: none; }
+.entry .claim-tools { border-top: 1px solid var(--line); padding-top: 0.75rem; }
+.entry .items-heading { margin-bottom: -0.5rem; }
+.line-sum { text-align: right; color: var(--muted); font-size: 0.9375rem; }
+.entry-actions .button { min-width: 6rem; }
+
+/* The entire file row accepts clicks, keyboard selection or a drop. */
+.evidence { min-width: 0; }
+.evidence label {
+  position: relative;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.75rem;
+  padding: 0.75rem 1rem;
+}
+.evidence label:focus-within, .evidence label:hover, .evidence label.drag {
+  border-color: var(--accent);
+  background: rgba(242, 184, 75, 0.05);
+}
+.evidence label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.evidence input { width: 100%; height: 100%; position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.upload-icon { grid-row: 1 / 3; color: var(--subtle); }
+.evidence .field-label { margin: 0; }
+.evidence .limit { grid-column: 2; font-size: 0.8125rem; }
+.choose-file { grid-area: 1 / 3 / 3; font-size: 0.9375rem; font-weight: 600; color: var(--accent-cool); }
+.evidence .field-error { grid-column: 1 / -1; }
+.saved-file { display: flex; gap: 1rem; align-items: center; justify-content: space-between; }
+.saved-file a { overflow-wrap: anywhere; }
+
+/* Final review and history */
+#check .claim-total .limit { margin-top: 0.75rem; }
+#review-profile { margin-top: var(--gap); }
+#review-profile h2 { margin-bottom: 0.625rem; }
+.review-line + .review-line, .history-row + .history-row { border-top: 1px solid var(--line); }
+.review-line ul { padding: 0.75rem 0 0.75rem 1.25rem; }
+.review-line a { display: flex; width: fit-content; }
+.review-line .claim-tools h2 { font-size: 1.125rem; }
+.history-note { margin-bottom: 1.25rem; font-size: 1rem; }
+.history-table { padding: 0 var(--gutter); margin-bottom: 1rem; }
+.history-empty { padding-block: 2rem; }
+.history-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) 1fr 1.25fr 12rem;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 1.25rem 0;
+}
+.history-row h2 { font-size: 1.125rem; }
+.reference { margin-top: 0.5rem; }
+.reference span { display: block; font: 0.875rem var(--font-mono); color: var(--ink); user-select: all; }
+.delivery { color: var(--accent); font-weight: 600; }
+.delivery small { display: block; }
+
+@media (max-width: 920px) {
+  .claims { --gutter: 1.25rem; }
+  .claim-layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .claim-side {
+    position: sticky;
+    top: auto;
+    bottom: 0;
+    z-index: 3;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--page-bg);
+  }
+  .claim-side .claim-total {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.75rem;
+    padding: 0.75rem var(--gutter);
+    border-color: var(--line-strong);
+  }
+  .claim-side .sum { margin: 0; font-size: 1.25rem; }
+  .claim-side .button { grid-area: 1 / 2 / 3; margin: 0; }
+  .claim-side :is(h2, progress, .claim-owner, .limit, #readiness) { display: none; }
+  #remaining { font-size: 0.8125rem; overflow-wrap: anywhere; }
+  .purchase :is(input, select, button, a, summary), #discard { scroll-margin-bottom: 7rem; }
+  #check .claim-total { position: static; }
+  .history-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 680px) {
+  .claims { --gutter: 1rem; --gap: 0.75rem; }
+  .claim-layout .button { padding: 0.625rem 0.75rem; font-size: 0.875rem; }
+  .ledger-heading { padding-block: 0.625rem; }
+  .ledger-heading h2 { font-size: 1.0625rem; }
+  .ledger-heading small { margin: 0; font-size: 0.8125rem; }
+  .ledger-heading .button { width: auto; gap: 0.25rem; }
+  .ledger-footer .limit { flex: 1 1 10rem; font-size: 0.8125rem; }
+  .vendor-fields { grid-template-columns: minmax(0, 1fr) 5.5rem; }
+  .vendor-fields label:first-child, .purchase-line label:nth-child(-n+2) { grid-column: 1/-1; }
+  .purchase-line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .purchase-line:only-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .purchase-line + .purchase-line { padding-top: 1rem; border-top: 1px solid var(--line); }
+  .purchase summary { grid-template-columns: auto minmax(0, 1fr) auto 1rem; gap: 0.25rem 0.625rem; }
+  .completion { grid-column: 2/4; grid-row: 2; max-width: none; font-size: 0.8125rem; }
+  .chevron { grid-column: 4; grid-row: 1; }
+  .amount { grid-column: 3; grid-row: 1; font-size: 0.9375rem; max-width: 34vw; }
+  .vendor { font-size: 1rem; }
+  .entry { padding-bottom: 0.75rem; }
+  .fees { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fees[data-currency="CAD"] { gap: 0.5rem; }
+  .fees .field-label { font-size: 0.8125rem; }
+  .fees .field-control { padding-inline: 0.5rem; }
+  .evidence label { padding: 0.75rem; }
+  .history-row { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+  .history-row .button { justify-self: start; }
+}
+
+@media (max-width: 440px) {
+  .claims { width: calc(100% - 1.5rem); }
+  .claim-side .claim-total { padding-inline: 0.75rem; }
+  .claim-side .button { padding-inline: 0.5rem; }
+  .sum small { font-size: 0.8125rem; }
+  .evidence-grid { grid-template-columns: minmax(0, 1fr); }
+  .evidence label { column-gap: 0.5rem; }
+  .entry .fees[data-currency="USD"] { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 380px) {
+  #draft-status { width: 100%; }
+}
+
+@media (max-width: 360px) {
+  .claims { --gutter: 0.75rem; }
+  .ledger-heading .button { padding-inline: 0.5rem; }
+  .upload-icon { display: none; }
+  .evidence label { grid-template-columns: minmax(0, 1fr) auto; }
+  .evidence .limit { grid-column: 1; }
+  .choose-file { grid-column: 2; }
+}
+
+@media (max-height: 540px) {
+  .ledger-heading, .claim-side, #check .claim-total { position: static; }
 }

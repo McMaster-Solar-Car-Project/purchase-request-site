@@ -26,8 +26,8 @@
   display: block;
   margin-bottom: 0.42rem;
   color: var(--ink);
-  font-size: 0.82rem;
-  font-weight: 800;
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .required-mark {
@@ -43,7 +43,8 @@
   background: var(--field-bg);
   color: var(--ink);
   outline: none;
-  padding: 0.72rem 0.8rem;
+  padding: 0.625rem 0.75rem;
+  caret-color: var(--accent);
   transition:
     border-color 160ms ease,
     background-color 160ms ease,
@@ -103,8 +104,5 @@
 }
 
 .document-panel {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-quiet);
-  padding: 1rem;
+  min-width: 0;
 }

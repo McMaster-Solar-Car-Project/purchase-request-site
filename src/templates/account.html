@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% set account = login_email != "" %}
+{% if account %}{% set member_page = "account" %}{% endif %}
 {% block title %}{{ "Account settings" if account else "Sign in" }} | Purchase requests{% endblock %}
-{% block body_class %}app-page auth-page{% endblock %}
+{% block body_class %}app-page {{ "settings-page" if account else "auth-page" }}{% endblock %}
 {% block body %}
 <main class="auth-shell">
     <section class="auth-card app-card" data-project="{{ project }}" data-key="{{ api_key }}" data-emulator="{{ emulator }}">
         <form id="authentication" method="post" action="/login">
             <header>
-                <p class="eyebrow">McMaster Solar Car</p>
+                {% if not account %}<p class="eyebrow">McMaster Solar Car</p>{% endif %}
                 <h1>{{ "Account settings" if account else "Purchase requests" }}</h1>
             </header>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

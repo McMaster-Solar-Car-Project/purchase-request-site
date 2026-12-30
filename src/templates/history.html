@@ -1,15 +1,11 @@
 {% extends "base.html" %}
+{% set member_page = "history" %}
 {% from "_components.html" import delivery %}
 {% block title %}Claim history | Purchase requests{% endblock %}
 {% block body %}
 <main class="app-shell claims">
     <header class="page-header">
         <h1>Claim history</h1>
-        <nav class="action-bar" aria-label="Account">
-            <a class="button button--primary" href="/dashboard">Current draft</a>
-            <a class="button button--secondary" href="/home">Home</a>
-            {% include "_logout.html" %}
-        </nav>
     </header>
     {% if records %}
     <p class="history-note">Delivery tracks your files. Finance handles approvals and payments separately. Dates use Toronto time.</p>

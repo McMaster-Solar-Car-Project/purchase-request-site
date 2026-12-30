@@ -1,17 +1,12 @@
 {% extends "base.html" %}
+{% set member_page = "history" %}
 {% from "_components.html" import delivery %}
 {% block title %}Claim submitted | Purchase requests{% endblock %}
-{% block body_class %}app-page status-page{% endblock %}
 
 {% block body %}
 <main class="app-shell status-shell">
     <header class="page-header">
         <h1>Claim submitted</h1>
-        <nav class="action-bar" aria-label="Account">
-            <a href="/submissions" class="button button--secondary">Claim history</a>
-            <a href="/home" class="button button--secondary">Home</a>
-            {% include "_logout.html" %}
-        </nav>
     </header>
 
     <section class="app-card status-card">

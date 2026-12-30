@@ -10,7 +10,12 @@ function updateFileName(input, displayId) {
     display.textContent = error || file?.name || "";
 }
 
-const form = document.querySelector("form");
+const form = document.getElementById("profile-form");
+function warnBeforeLeaving(event) {
+    event.preventDefault();
+    event.returnValue = true;
+}
+form.addEventListener("input", () => window.addEventListener("beforeunload", warnBeforeLeaving));
 form.addEventListener("submit", event => {
     let message;
     if (form.elements.name.value === "default_name") message = "User is still using default name.";
@@ -19,6 +24,8 @@ form.addEventListener("submit", event => {
         event.preventDefault();
         event.stopPropagation();
         alert(message);
+    } else {
+        window.removeEventListener("beforeunload", warnBeforeLeaving);
     }
 });
 

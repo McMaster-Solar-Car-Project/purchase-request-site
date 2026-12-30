@@ -1,17 +1,15 @@
 {% extends "base.html" %}
+{% set member_page = "profile" %}
 {% from "_components.html" import notice %}
 
 {% block body %}
 <main class="app-shell narrow-shell">
     <header class="page-header">
         <h1>Edit profile</h1>
-        <div class="action-bar">
-            <a href="/home" id="back-link" class="button button--secondary">Home</a>
-        </div>
     </header>
 
     {{ notice(upload_error, "error") }}
-    <form method="post" enctype="multipart/form-data" class="app-card form-card">
+    <form method="post" enctype="multipart/form-data" class="app-card form-card" id="profile-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <p>Finance uses these details for reimbursement. Changes here won’t affect your sign-in email or password resets.</p>
         <div class="form-grid">
