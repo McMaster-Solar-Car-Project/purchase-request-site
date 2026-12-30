@@ -24,6 +24,14 @@ async function start() {
     const clerk = window.Clerk;
     await clerk.load({
         ui: { ClerkUI: window.__internal_ClerkUICtor },
+        localization: {
+            signIn: {
+                start: { title: "Sign in", subtitle: "Solar Car Purchase Requests" },
+                password: { title: "Sign in", subtitle: "" },
+            },
+            formFieldInputPlaceholder__emailAddress: "name@example.com",
+            formFieldInputPlaceholder__password: "",
+        },
         appearance: {
             variables: {
                 colorPrimary: "#f2b84b",
@@ -39,7 +47,22 @@ async function start() {
             location.replace("/login");
             return;
         }
-        clerk.mountSignIn(widget, { routing: "hash", forceRedirectUrl: "/login?complete=1" });
+        clerk.mountSignIn(widget, {
+            routing: "hash",
+            forceRedirectUrl: "/login?complete=1",
+            appearance: {
+                elements: {
+                    rootBox: { width: "100%" },
+                    cardBox: { width: "100%", maxWidth: "100%" },
+                    card: { padding: "clamp(1.5rem, 6vw, 3rem)" },
+                    headerTitle: { fontSize: "1.875rem", lineHeight: 1.2 },
+                    headerSubtitle: { fontSize: "1rem" },
+                    formFieldLabel: { fontSize: "0.9375rem" },
+                    formFieldInput: { minHeight: "3rem", fontSize: "1rem" },
+                    formButtonPrimary: { minHeight: "3rem", fontSize: "1rem" },
+                },
+            },
+        });
         return;
     }
     if (screenName === "account") {

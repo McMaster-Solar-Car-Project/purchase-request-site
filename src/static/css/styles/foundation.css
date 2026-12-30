@@ -114,8 +114,13 @@ input[type="number"] {
   padding: 28px 0;
 }
 
+.auth-page {
+  min-height: 100dvh;
+  align-content: center;
+}
+
 .auth-shell {
-  width: min(92vw, 400px);
+  width: min(92vw, 520px);
 }
 
 .main-menu-shell {

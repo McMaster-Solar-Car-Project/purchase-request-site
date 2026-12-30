@@ -41,7 +41,7 @@ project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"
 root=$(docker exec "$old" python -c 'from src.core.settings import get_settings; print(get_settings().sessions_root.resolve())')
 mount=$(docker inspect -f '{{range .Mounts}}{{println .Name .Destination}}{{end}}' "$old")
 if [[ ( "$mode" == deploy || "$mode" == cutover ) && "$mount" != "${project}_sessions $root" ]]; then
-    echo "Missing expected sessions mount. Follow the first rollout procedure." >&2
+    echo "Expected ${project}_sessions at $root. Check the project and back up existing files." >&2
     exit 1
 fi
 if [[ "$mode" == first && -n "$mount" ]]; then
@@ -74,9 +74,12 @@ from sqlalchemy import inspect
 from src.db.schema import engine
 columns = {column["name"] for column in inspect(engine).get_columns("users")}
 if "clerk_user_id" not in columns:
-    raise SystemExit("Account cutover requires maintenance. Follow docs/rollout.md.")
+    raise SystemExit(
+        "Account cutover requires maintenance and deletes local credentials. "
+        "Pause writes, drain submissions and back up the database before running cutover."
+    )
 if not inspect(engine).has_table("reimbursements"):
-    raise SystemExit("Drain legacy submissions and follow docs/rollout.md for cutover.")
+    raise SystemExit("Drain legacy submissions before running cutover.")
 '
 fi
 

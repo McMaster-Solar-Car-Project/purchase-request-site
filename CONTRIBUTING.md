@@ -61,16 +61,9 @@ lefthook install
 
 ### 3. Environment Variables
 
-Copy `.env.example` to `.env`. Use Clerk development keys, a disposable database and synthetic member data. Set
-`PUBLIC_ORIGIN` to the exact address you open, such as `http://localhost:8000`.
-The [operations guide](docs/rollout.md#member-access) covers Clerk invitations,
-member approval and the irreversible credential migration. You can run all offline
-tests without Clerk credentials.
-
-For development you can keep the two Clerk keys in a private, ignored
-`.env.clerk.local` file. Pass `--env-file .env --env-file .env.clerk.local` to Compose
-after checking that `.env` points only to a disposable local database and test
-destinations. Never mix development Clerk keys with real member records.
+Copy `.env.example` to `.env`. Use a disposable PostgreSQL database and an invite-only
+Clerk development instance with verified email. Set `PUBLIC_ORIGIN` to the browser
+origin, including the port. Offline tests need no credentials.
 
 Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, filter by
 `account_email:"member@example.com"` to see when that account logged in or successfully submitted a purchase request.
@@ -79,9 +72,7 @@ Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, fi
 
 **Important**: Run the application only with Docker. Do not run it with `uvicorn` directly.
 
-For a new installation use a disposable PostgreSQL database and an absolute
-container path for `SESSIONS_ROOT`. Follow the [first rollout procedure](docs/rollout.md)
-before replacing an existing container. Startup no longer creates tables.
+Run migrations before starting the app.
 
 ```bash
 docker compose --env-file .env build app
@@ -90,6 +81,10 @@ docker compose --env-file .env up --build
 ```
 
 Open `http://localhost:8000`. The worker can write to Google. Use the offline tests below for isolated development.
+
+Invite a new member with `docker compose exec app python -m src.accounts invite-new EMAIL`.
+For a returning member, verify their identity and existing member ID before setting
+`{"purchase_member": 42}` in their Clerk private metadata. Replace `42` with that ID.
 
 ## Making Changes
 
@@ -122,9 +117,6 @@ uv run pytest tests/unit tests/api
 ```
 
 The browser and operations tests use Chrome, Docker Compose, disposable PostgreSQL and synthetic data.
-They verify signed test sessions with Clerk’s Python SDK. The simulated Clerk widget,
-signing keys and test routes live only in the test harness. The production image
-contains none of them.
 
 ```bash
 uv run --frozen --with playwright==1.65.3 python -m pytest tests/browser
@@ -203,7 +195,7 @@ The project uses Lefthook for git hooks. These run automatically on commit:
 ### Production Environment
 
 - **Platform**: Digital Ocean
-- **Deployment**: Manual on main via GitHub Actions. See [rollout, backups and rollback](docs/rollout.md).
+- **Deployment**: Manual on main via GitHub Actions.
 - **Database**: Neon PostgreSQL
 
 ## Opening GitHub Issues

@@ -6,20 +6,21 @@
 {% block body %}
 <main class="{{ 'narrow-shell' if profile else 'auth-shell' }}">
     <section class="auth-card" data-screen="{{ screen }}">
+        {% if login %}
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% else %}
         <header>
             <p class="eyebrow">McMaster Solar Car</p>
             {% if profile %}
             <h1>Account settings</h1>
             <p>Changing your sign-in email leaves your Finance and e-transfer details unchanged.</p>
             <a class="button button--secondary" href="/home">Back to home</a>
-            {% elif login %}
-            <p>Use the email from your club invitation.</p>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             {% else %}
             <h1>Sign-out incomplete</h1>
             <p>This site session has ended. Sign out of Clerk before leaving this device.</p>
             {% endif %}
         </header>
+        {% endif %}
         <div id="clerk-widget"{% if profile %} data-session="{{ request.session.clerk_session }}"{% endif %}></div>
         <div role="status" id="clerk-status">Connecting to Clerk…</div>
         <div class="action-bar" id="auth-actions" hidden>
