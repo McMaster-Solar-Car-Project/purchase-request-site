@@ -12,7 +12,7 @@ export class DraftIncompatible extends Error {}
 
 export const newDraftId = () => crypto.randomUUID();
 
-// Batch 3 kept a submission key here if IndexedDB was unavailable.
+// Older versions kept a submission key here if IndexedDB was unavailable.
 export function manualKey(ownerId) {
     try { return localStorage.getItem(`manual-submission-${ownerId}`); }
     catch { return null; }

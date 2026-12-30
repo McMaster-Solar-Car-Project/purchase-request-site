@@ -67,16 +67,16 @@ if [[ "$mode" == first || "$mode" == backup ]]; then
 fi
 
 # Plaintext removal breaks the previous image. Require a separate, drained
-# maintenance window even when the Batch 1 volume is already mounted.
+# maintenance window even when the private volume is already mounted.
 if [[ "$mode" == deploy ]]; then
     "${run[@]}" app python -c '
 from sqlalchemy import inspect
 from src.db.schema import engine
 columns = {column["name"] for column in inspect(engine).get_columns("users")}
 if "password" in columns or "password_hash" not in columns:
-    raise SystemExit("Account cutover requires maintenance. Follow docs/accounts.md.")
+    raise SystemExit("Account cutover requires maintenance. Follow docs/rollout.md.")
 if not inspect(engine).has_table("reimbursements"):
-    raise SystemExit("Drain legacy submissions and follow docs/delivery.md for cutover.")
+    raise SystemExit("Drain legacy submissions and follow docs/rollout.md for cutover.")
 '
 fi
 

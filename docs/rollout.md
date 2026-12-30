@@ -1,151 +1,97 @@
-# Recovery files and schema rollout
+# Purchase request operations
 
-For an existing accounts site use the [delivery cutover](delivery.md#upgrade-from-the-accounts-release). It drains synchronous submissions and starts a worker on the same private volume.
+## Configure the host
 
-**Upgrading an existing Batch 1 site?** Use the [account cutover](accounts.md#irreversible-cutover-from-batch-1).
-The account migration removes plaintext passwords. The previous image cannot
-run against the upgraded database.
+Keep the Compose project name stable. Store secrets in a private `.env` based on
+[.env.example](../.env.example). The app and worker need the same PostgreSQL database,
+image, Drive parent, spreadsheet, tab and writable `<project>_sessions` volume.
 
-## New installations
+- Set `ENVIRONMENT=production`, a direct `DATABASE_URL` with migration privileges,
+  `APP_BIND=127.0.0.1:8000`, a fresh random `SESSION_SECRET` of at least 32 characters
+  and a fixed `PUBLIC_ORIGIN` such as `https://claims.example.org` without a trailing slash.
+- Terminate TLS at the proxy, redirect HTTP, reject unknown hosts and overwrite
+  `Host`, `X-Forwarded-Proto` and `X-Forwarded-For`. Set `FORWARDED_ALLOW_IPS` to the
+  actual trusted proxy peer as seen by the container. Allow the upload budget plus multipart overhead.
+  Verify client IPs and the Secure, HttpOnly, SameSite=Lax `__Host-purchase-v2` cookie.
+- Set `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` and `SMTP_SECURITY` (`starttls` or `ssl`).
+  Supply both SMTP credentials if required. Disable mail link rewriting and tracking.
+  Keep request bodies, cookies, passwords and links out of logs.
+- Verify Google permissions and destinations. Even a testing worker can write.
+  For isolated rehearsals use the [offline commands](../CONTRIBUTING.md#3-test-your-changes).
 
-Use PostgreSQL and a stable Compose project name. Configure [club accounts and SMTP](accounts.md). Configure `.env` from
-`.env.example`. Build once, migrate, then start the app and worker.
+## First upgrade
 
-```sh
-docker compose --env-file .env build app
-docker compose --env-file .env run --rm --no-deps app alembic upgrade head
-docker compose --env-file .env up -d --no-build --wait --wait-timeout 90 app worker
-curl -fsS http://127.0.0.1:8000/health
-```
+**Schedule maintenance.** Alembic verifies an unversioned legacy schema before
+adoption. On drift, inspect the database and search path and resolve the mismatch
+on a restored copy. Never stamp manually. Migration `0002_accounts` locks users,
+hashes passwords once with Argon2id and permanently removes the plaintext column.
+Old sessions expire. Plan to replace every shared credential, including ones
+known to have been shared outside the database. Protect backups containing plaintext.
 
-Alembic needs only an exported `DATABASE_URL`. Outside Docker, use
-`uv run alembic upgrade head` against a disposable database. Use a direct
-PostgreSQL connection with DDL and temporary table privileges. The app still
-needs the Google settings at startup. Startup tests a write in the recovery
-directory. Startup and `/health` check the database revision and read access
-to the mapped tables. Neither creates tables.
-
-The baseline creates the two tables in an empty schema. For an unversioned
-schema it requires exactly `users` and `draft_submissions`. It takes a share
-lock, builds the frozen baseline in temporary tables, and compares columns,
-defaults, serial ownership, constraints and indexes using PostgreSQL's own
-definitions. The temporary tables disappear before Alembic records
-`0001_legacy`. A mismatch rolls back the transaction, including creation of
-the version table. Check the target database, search path and reported
-differences on a restored copy. Resolve drift through a reviewed migration.
-Never run `alembic stamp` or drop the version table to force adoption.
-
-## First upgrade of an existing site
-
-Use this path only if recovery files are still in the container layer. Also
-follow the [account cutover](accounts.md#irreversible-cutover-from-batch-1)
-before reopening traffic.
-
-**Keep the original app container until its recovery files have been copied
-and verified.** An ordinary Compose recreation can discard its writable layer.
-Do not run `up`, `down`, `rm`, or mount a volume over the old directory first.
-
-1. Dispatch **Build and Deploy to Production** on main with **prepare_only**
-   selected. Wait for the digest pull to succeed. Save the printed release
-   directory. It contains the image reference, Compose file and scripts from
-   that run's commit. On the host, work from the original Compose directory.
-   Use the same Docker context, project name and environment for every step.
-   Prevent overlapping releases while working manually.
-2. Put the reverse proxy in maintenance mode. Block new submissions and other
-   writes, drain in-flight requests and confirm no active submissions remain.
-   Keep the old app running for the copy. Back up the private `.env` and
-   PostgreSQL as described below. Record the old container ID, image and path.
+1. Run **Build and Deploy to Production** manually on main with **prepare_only**.
+   Wait for the image pull. Keep the printed release directory with its exact
+   image digest, Compose file and scripts. Retain the prior release and configuration.
+2. From the original project directory, block writes at the proxy, drain active
+   submissions and stop any existing worker. Keep the old app container intact.
+   **Do not remove it or mount over the files before copying them.**
 
    ```sh
-   cd /home/raj/purchase-request-site
+   set -eu
+   umask 077
    release=/absolute/path/printed/by/prepare
+   purchase_compose() { docker compose --project-directory "$PWD" --env-file .env -f "$release/docker-compose.yml" "$@"; }
    old=$(docker compose --env-file .env ps -q app)
-   docker inspect -f '{{.Id}} {{.Image}} {{.Config.WorkingDir}}' "$old"
+   docker inspect -f '{{.Image}} {{json .Mounts}}' "$old"
    docker exec "$old" python -c 'from src.core.settings import get_settings; print(get_settings().sessions_root.resolve())'
    ```
 
-3. Set `SESSIONS_ROOT` in the host `.env` to the absolute container path just
-   reported. The old default `sessions` resolves to `/app/sessions`. Translate
-   other relative overrides the same way. Clear conflicting shell overrides.
-   Choose a dedicated directory outside the public static tree. Compose uses
-   the same value for the app and its single private volume mount. The volume
-   is named `<project>_sessions`. Keep the project name stable even when the
-   mount path changes.
-4. Confirm enough space for the backup and the volume. Run the prepared release
-   once, with writes still paused.
+3. Set `SESSIONS_ROOT` to that absolute container path (normally `/app/sessions`),
+   outside static files. Remove conflicting shell overrides. Check free space.
+   [Back up PostgreSQL](#backup-and-restore) and the configuration.
+4. Choose **one** command. For files in the container layer run
+   `bash "$release/ops/release.sh" first`. It snapshots names, counts, empty
+   directories and SHA-256 hashes, copies the tree to a private host backup,
+   rechecks the source and verifies the backup and volume. An empty source
+   and an identical retry are safe. Stop on any mismatch. Preserve both trees.
+   For an existing named volume, back it up first, then run
+   `bash "$release/ops/release.sh" cutover`.
+5. Both commands check write access, migrate once and wait for the app and worker.
+   Before reopening traffic, compare the mounted files with the printed backup,
+   verify user IDs, document and submission counts, and check both containers.
 
    ```sh
-   bash "$release/ops/release.sh" first
-   ```
-
-   The script reads the actual path from the running container. It records
-   all relative names, empty directories and SHA-256 hashes, copies the tree
-   into a new private host backup, and checks the source again. A one-off
-   replacement container verifies the backup, fills only an empty volume and
-   checks the file count, paths and hashes there. An identical volume is safe
-   to retry. Empty trees are valid. Missing roots, symlinks, partial copies
-   and mismatches stop the run. Keep both copies and investigate any mismatch.
-   Never merge or overwrite divergent trees automatically.
-
-   Only after verification does the script tag the prior image, probe a write
-   as the app user, run `alembic upgrade head` once and start the app and worker. A
-   failed copy or migration leaves the old app running. Keep writes paused for
-   retries. If writes resume on the old app, take a new backup and reconcile
-   any differences before retrying.
-5. Check the mounted volume, HTTP response and hashes before reopening traffic.
-   Use the backup directory printed by the script. Store a protected copy
-   off-host. Do not paste manifests or document names into CI logs.
-
-   ```sh
-   backup=/absolute/path/printed/by/first
-   current=$(docker compose --env-file .env ps -q app)
-   docker inspect -f '{{range .Mounts}}{{println .Name .Destination .RW}}{{end}}' "$current"
+   backup=/absolute/path/printed/by/first-or-backup
+   purchase_compose exec -T app alembic current  # 0004_claim_drafts
+   purchase_compose ps app worker
    curl -fsS http://127.0.0.1:8000/health
-   docker exec -i "$current" python - snapshot < "$release/ops/session_files.py" | cmp - "$backup/manifest.json"
+   purchase_compose exec -T app python - snapshot < "$release/ops/session_files.py" | cmp - "$backup/manifest.json"
    ```
+
+6. Disable any known shared credentials and re-invite verified members.
+   Check login, SMTP, draft saves, an authorized report and worker health.
+   Reopen traffic and monitor storage, queued jobs and review cases.
 
 ## Subsequent releases and rollback
 
-Dispatch the same manual workflow on main with **prepare_only** unchecked.
-The job fetches the exact commit, pulls the build digest and requires the
-current app to have the expected named mount. It leaves the old container in
-place through preflight and migration. Compose starts both services and waits up
-to 90 seconds for HTTP readiness and the worker heartbeat. There is a brief interruption on this
-single-host cutover. Keep migrations compatible with the running app or drain
-requests and use a maintenance window.
-
-A failed pull or migration stops before replacement. For a readiness failure,
-keep traffic paused. Inspect the release logs and the app container privately.
-Rollback is manual. The release directory's `previous-image` holds a local
-tag for the former image. Use the command below only between compatible
-queue-aware releases at the same migration head. Never revert to a plaintext image after the account
-migration. Use the Compose file that keeps the recovery volume attached.
+Use the manual main workflow without **prepare_only** for compatible releases.
+A failed pull or migration stops before replacement. Check the actual database
+revision before retrying. If readiness fails, pause writes and stop the worker.
+For a prior image compatible with the installed head and volume, set `prior`
+to its release directory and run from the original project directory.
 
 ```sh
-cd /home/raj/purchase-request-site
-release=/absolute/path/of/failed/release
-prior=/absolute/path/of/compatible/prior/release
 APP_IMAGE=$(cat "$release/previous-image") docker compose --project-directory "$PWD" \
   --env-file .env -f "$prior/docker-compose.yml" up -d --no-build --pull never \
   --wait --wait-timeout 90 app worker
-curl -fsS http://127.0.0.1:8000/health
 ```
 
-For later releases retain the previous release directory, compatible config
-and image. Check schema compatibility first. If the old code requires the
-old schema, restore to a separate database, reconcile any writes after the
-backup and switch `DATABASE_URL` under maintenance. The baseline refuses a
-destructive downgrade. Never prune rollback images or remove the sessions
-volume as part of deployment.
+Otherwise roll forward. Never run the plaintext image after account migration,
+downgrade away drafts or remove the sessions volume.
 
-## Back up and restore
+## Backup and restore
 
-Pause writes, drain requests and stop any delivery worker for a consistent pair of backups. Use private
-storage with restricted access and encryption at rest. The backups include
-profile documents, signatures, receipts and personal data. Keep a protected
-copy of the configuration separately. With a matching PostgreSQL client and
-the source connection configured via a private libpq service and password
-file, run the following in a shell that stops on errors.
+Drain writes and stop the worker. Use private libpq service definitions and an
+encrypted backup location. Pair the database dump with the matching file tree.
 
 ```sh
 set -eu
@@ -154,46 +100,88 @@ dbbackup=$(mktemp -d "$HOME/purchase-db.XXXXXXXX")
 PGSERVICE=purchase pg_dump -Fc -f "$dbbackup/site.dump"
 pg_restore --list "$dbbackup/site.dump" > "$dbbackup/contents"
 (cd "$dbbackup" && sha256sum site.dump > SHA256SUMS)
+bash "$release/ops/release.sh" backup  # first already makes this file backup
 ```
 
-The first rollout already backs up the files. For a later backup use
-`bash "$release/ops/release.sh" backup` in the original project directory.
-Save the printed directory, including `files/` and `manifest.json`, with the
-database backup. The default location is under `$HOME`. Set `BACKUP_DIR` to
-an existing private absolute directory on the Docker host to change it.
-
-Test restores against a new empty database and empty volume in an isolated
-project before relying on a backup. Configure `purchase_restore` to point
-only to that new database. Check the database dump and restore it there.
+Keep the printed directory, manifest, dump and private configuration together.
+Test restores with a separate empty database, isolated project and empty volume.
+Point `purchase_restore` and the target `.env` only at that database. Keep both services stopped during the restore.
 
 ```sh
 (cd "$dbbackup" && sha256sum -c SHA256SUMS)
 pg_restore --exit-on-error --no-owner --no-acl -d service=purchase_restore "$dbbackup/site.dump"
+bash "$release/ops/release.sh" restore "$backup"
 ```
 
-Keep the target app and worker stopped. Point its `.env` at the restored database. Use
-the matching release and project. Run
-`bash "$release/ops/release.sh" restore "$backup"`. This checks the backup
-before copying and verifies the destination afterwards. A nonempty target
-must already match exactly. Keep divergent volumes intact for reconciliation.
-Run the matching migration step if needed. Reconcile all Google writes after the backup before starting any worker. Start with the pinned image and verify readiness, row counts, document bytes and file hashes before routing traffic. Never use `down -v` on a real project.
+Restore rejects divergent files. Verify the revision, counts and hashes, rotate
+the session secret and invalidate restored account links. Reconcile Google writes
+since the backup before starting any worker. Repeat the readiness checks.
 
-## Local rehearsal
+## Member access
 
-Run `uv run pytest tests/unit/test_release.py tests/unit/test_workflows.py`
-for the offline failure cases, then `bash tests/ops/smoke.sh` for disposable
-PostgreSQL and an actual container replacement. To repeat the full first
-upgrade, build the old revision in a temporary directory with synthetic
-settings. Give it a unique project and a throwaway PostgreSQL database. Feed
-`tests/ops/failed_delivery.py` to `docker compose --env-file .env exec -T app python -`
-from the same old revision with the smoke script's database URL. Save a snapshot from the old container.
-Stage the new Compose file and `ops/` together with a file called `image`
-containing the locally built replacement tag. Run `first` from the old project
-directory. An extra nullable column on the disposable legacy table should
-stop adoption and leave the original container ID unchanged. Undo only that
-test alteration, retry and compare the manifests. Rehearse rollback only
-between schema-compatible images. Use an
-unreachable loopback registry in a separate staged copy for a pull failure.
+All legacy email addresses start unverified. Returning members sign in, confirm
+their old password, verify an address they control and choose a new password.
+Personal addresses work. Finance contact and e-transfer fields never route resets.
+Use Account settings to change credentials. A new address must be verified first.
+Forgot password links expire in 20 minutes. Resets require a fresh login.
 
-The [draft guide](claims.md#interfaces-and-invariants) lists the current head
-and submission interfaces. Keep the legacy baseline frozen.
+Restrict host access to trusted operators. Confirm membership and ownership
+independently before inviting anyone. Resolve duplicate, placeholder, shared or
+locked accounts by ID. Never create another account to recover an existing one.
+
+```sh
+accounts() { purchase_compose exec -T app python -m src.accounts "$@"; }
+accounts lookup member@example.org
+accounts invite new-member@example.org
+accounts invite recovered@example.org --user-id 42
+accounts resend 42
+accounts disable 42
+```
+
+An invitation by ID locks access and revokes previous sessions and links.
+Invitations last 24 hours. Resend after fixing any SMTP failure. Disabling
+preserves claims and documents. A verified invitation by ID restores access.
+
+## Delivery recovery
+
+A reference means durable receipt. `received` includes retries, `delivering`
+indicates a worker lease and `delivered` requires confirmed remote IDs.
+Finance handles approval and payment. For `needs_review`, tell the member to
+keep the reference and avoid resubmission. Use a named operator and case number.
+
+```sh
+review_delivery() {
+    purchase_compose exec -T app python -m src.delivery_admin "$1" "$ref" --actor "$operator" --reason "$ticket"
+}
+review_delivery inspect
+```
+
+Check each unresolved write against its exact folder, file hash or unique
+folder URL in Sheets H and the original A:H values. Leave Finance cells alone.
+After any in-flight writes settle, run `review_delivery reconcile`. Only an exact
+match resolves an intent. If results are ambiguous, keep the job stopped and
+resolve discrepancies with Finance. Run `review_delivery resume` only after
+reconciliation, then confirm delivery with `inspect`. These commands are audited.
+
+## Draft retention
+
+Each member can have one active draft. Wait for a confirmed save before switching
+devices. For conflicts, compare saved and local values before applying edits.
+Import an older draft from the original browser and account. Submitted or
+unresolved IDs are blocked. The local copy stays until the server values and
+downloaded files match. Never clear browser storage to repair a failed import.
+
+Drafts have no automatic expiry. Discard or submission clears the editable
+payload and retains the ID for replay protection. Accepted files stay separate.
+Set a records policy and monitor space. After a paired backup, on the verified
+database and volume only, run these dry checks during a quiet window.
+
+```sh
+purchase_compose exec -T app python -m src.services.draft_files
+purchase_compose exec -T app python -m src.delivery_admin orphans
+```
+
+Review the results before appending `--apply` to either command. The checks
+lock against publication and skip live references. Eligibility uses file or
+directory age over 24 hours, so a newly removed old upload can qualify at once.
+Never sweep a partial restore.

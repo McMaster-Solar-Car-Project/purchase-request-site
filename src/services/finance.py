@@ -13,12 +13,20 @@ from requests.adapters import HTTPAdapter
 
 from src.core.settings import get_settings
 from src.db.models import Document
-from src.google_drive import DRIVE_SCOPES, FOLDER_MIME, _escape_drive_query_literal
-from src.google_sheets import SCOPES
 
+FOLDER_MIME = "application/vnd.google-apps.folder"
+SCOPES = [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/spreadsheets",
+]
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
+
+
+def _escape_drive_query_literal(value: str) -> str:
+    """Escape a value embedded in a Google Drive query string literal."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
 class ReviewError(Exception):
@@ -62,7 +70,7 @@ class Finance:
     def __init__(self) -> None:
         settings = get_settings()
         self.credentials = Credentials.from_service_account_info(
-            settings.google_service_account_info, scopes=[*DRIVE_SCOPES, *SCOPES]
+            settings.google_service_account_info, scopes=SCOPES
         )
         self.http = requests.Session()
         self.http.trust_env = False

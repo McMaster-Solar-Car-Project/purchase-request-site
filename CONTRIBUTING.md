@@ -61,9 +61,7 @@ lefthook install
 
 ### 3. Environment Variables
 
-Copy `.env.example` to `.env` and configure your local services. See
-[club accounts and password recovery](docs/accounts.md) for HTTPS, SMTP,
-invitations and the irreversible upgrade from Batch 1.
+Copy `.env.example` to `.env`. See the [operations guide](docs/rollout.md) for HTTPS, SMTP and the irreversible account migration.
 
 Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, filter by
 `account_email:"member@example.com"` to see when that account logged in or successfully submitted a purchase request.
@@ -82,10 +80,7 @@ docker compose --env-file .env run --rm --no-deps app alembic upgrade head
 docker compose --env-file .env up --build
 ```
 
-The application listens at `http://localhost:8000` by default. Compose also
-starts the delivery worker, which can write to the configured destinations.
-Use [the isolated crash rehearsal](docs/delivery.md#offline-rehearsals) to
-test delivery without Google credentials.
+Open `http://localhost:8000`. The worker can write to Google. Use the offline tests below for isolated development.
 
 ## Making Changes
 
@@ -117,33 +112,18 @@ The unit and API tests use SQLite and mock Google services. You can run them wit
 uv run pytest tests/unit tests/api
 ```
 
-The browser tests need Chrome, Docker Compose and PostgreSQL 16 through
-Docker. The [draft and history tests](docs/claims.md) build a temporary app
-with a loopback port and synthetic accounts. They leave the delivery worker
-off and block external browser requests. CSS needs no build step.
+The browser and operations tests use Chrome, Docker Compose, disposable PostgreSQL and synthetic data.
 
 ```bash
 uv run --frozen --with playwright==1.65.3 python -m pytest tests/browser
+bash tests/ops/smoke.sh     # Migrations, concurrency and file persistence
+bash tests/ops/accounts.sh  # Invitations, resets and SMTP outage with Mailpit
+bash tests/ops/delivery.sh  # Worker crash and recovery with fake Google services
 ```
 
-Run `bash tests/ops/smoke.sh` to test migration, adoption and drift rejection
-with disposable PostgreSQL 16. It builds the runtime image, forces a synthetic
-delivery failure and compares hashes after replacing the app. It cleans up its
-own Compose project and volume.
-
-Run `bash tests/ops/delivery.sh` to interrupt a real Compose worker after a
-fake Sheets append. It checks automatic recovery and audited operator review.
-
-Run `bash tests/ops/accounts.sh` to exercise invitations, password changes,
-cross-device resets and sign-in during an SMTP outage with local Mailpit.
-
-Pushes, PRs and default CI runs leave Google writes disabled. The manual
-`run_live_pipeline_test` choice requires a separate `GOOGLE_TEST_SHEET_ID` with a
-`Test Responses` tab, `GOOGLE_TEST_DRIVE_FOLDER_ID` and all six service-account
-secrets. CI validates the key and reads both destinations before enabling the
-single live write test.
-
-Run `uv run pytest tests/integration` with Google settings exported in the shell to check the test destinations. Set `RUN_LIVE_PIPELINE_TEST=1` only when you intend to upload a test batch to Drive and append a test row to Sheets.
+CI writes to Google only when a manual run selects `run_live_pipeline_test`.
+Configure separate `GOOGLE_TEST_SHEET_ID` (tab `Test Responses`), `GOOGLE_TEST_DRIVE_FOLDER_ID`
+and service account secrets. Keep `RUN_LIVE_PIPELINE_TEST` off for offline tests.
 
 ### 4. Commit Your Changes
 
@@ -212,7 +192,7 @@ The project uses Lefthook for git hooks. These run automatically on commit:
 ### Production Environment
 
 - **Platform**: Digital Ocean
-- **Deployment**: Manual on main via GitHub Actions. See [rollout, backups and rollback](docs/rollout.md) and the [delivery cutover](docs/delivery.md#upgrade-from-the-accounts-release).
+- **Deployment**: Manual on main via GitHub Actions. See [rollout, backups and rollback](docs/rollout.md).
 - **Database**: Neon PostgreSQL
 
 ## Opening GitHub Issues

@@ -25,12 +25,14 @@ def purchase_report(db: Session, reference: str) -> Document | None:
     ).one_or_none()
 
 
-def purchase_filename(name: str) -> bool:
-    return bool(re.fullmatch(r"[A-Za-z0-9-]+-PurchaseRequest-[A-Za-z0-9]+\.xlsx", name))
-
-
 def verified_report(doc: Document | None) -> bytes | None:
-    if not doc or doc.kind != "purchase" or not purchase_filename(doc.filename):
+    if (
+        not doc
+        or doc.kind != "purchase"
+        or not re.fullmatch(
+            r"[A-Za-z0-9-]+-PurchaseRequest-[A-Za-z0-9]+\.xlsx", doc.filename
+        )
+    ):
         return None
     folder = get_settings().sessions_root.resolve() / f"batch-{UUID(doc.reference)}"
     path = folder / doc.filename

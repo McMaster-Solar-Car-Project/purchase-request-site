@@ -1,8 +1,5 @@
-"""
-Download router for the /download-excel.
-"""
+"""Owner-scoped history and verified purchase workbooks."""
 
-import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -14,68 +11,30 @@ from sqlalchemy.orm import Session
 from src.core.business_time import business_time, stored_utc
 from src.db.models import Document, Reimbursement
 from src.db.schema import get_db
-from src.google_drive import download_file_from_drive
 from src.models.drafts import money
 from src.routers.utils import Principal, current_member, templates
 from src.services.submission_tracking import (
     accepted_batch,
-    purchase_filename,
     purchase_report,
     verified_report,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["download"])
 
 
 @router.get("/download-excel")
 def download_excel(
-    request: Request,
     submission_id: UUID | None = None,
     account: Principal = Depends(current_member),
     db: Session = Depends(get_db),
 ):
-    """Serve a frozen report to its owner. Older receipts used session downloads."""
-    if submission_id:
-        batch = accepted_batch(db, account.id, str(submission_id))
-        if batch:
-            return serve(db, batch)
+    """Existing confirmation links use the original draft UUID."""
+    batch = (
+        accepted_batch(db, account.id, str(submission_id)) if submission_id else None
+    )
+    if not batch:
         raise HTTPException(404, "Report not found")
-    download_info = request.session.get("download_info")
-    if not isinstance(download_info, dict):
-        raise HTTPException(status_code=404, detail="Excel file not found")
-    if download_info.get("submission_id") is not None:
-        raise HTTPException(
-            status_code=404, detail="This report is no longer available in this session"
-        )
-
-    drive_folder_id = download_info.get("drive_folder_id")
-    excel_file = download_info.get("excel_file")
-    if (
-        not isinstance(drive_folder_id, str)
-        or not isinstance(excel_file, str)
-        or not purchase_filename(excel_file)
-    ):
-        raise HTTPException(status_code=404, detail="Excel file not found")
-
-    try:
-        db.close()
-        file_content = download_file_from_drive(drive_folder_id, excel_file)
-        return Response(
-            content=file_content,
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={
-                "Content-Disposition": f"attachment; filename={excel_file}",
-                "Cache-Control": "no-store",
-            },
-        )
-
-    except Exception:
-        logger.exception(f"Failed to download {excel_file} from Google Drive")
-        raise HTTPException(
-            status_code=404, detail="Excel file not found in Google Drive"
-        ) from None
+    return serve(db, batch)
 
 
 def serve(db: Session, batch: Reimbursement) -> Response:

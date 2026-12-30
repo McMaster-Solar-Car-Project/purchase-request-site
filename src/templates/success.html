@@ -29,20 +29,18 @@
             You can close this page. Check delivery later in Claim history.
         </p>
         {% endif %}
-        {% if submitted_draft_id %}
         <p id="submitted-draft" class="notice" role="status" data-owner="{{ draft_owner_id }}" data-id="{{ submitted_draft_id }}">Your submission is confirmed.</p>
-        {% endif %}
-        {% if receipt.accepted and not download_info %}
+        {% if receipt.accepted and not report %}
         <p>{% if receipt.pending %}Report pending. Check Claim history later.{% else %}Report unavailable. Contact Finance with your reference.{% endif %}</p>
         {% endif %}
-        {% if download_info %}
+        {% if report %}
         <div class="request-panel highlight-panel">
             <p><strong>Your purchase request has been compiled into an Excel report.</strong></p>
             <div class="meta-row">
                 <span>Generated</span>
                 <strong>{{ current_time.strftime('%B %d, %Y') }}</strong>
             </div>
-            <a href="{{ download_info.download_url }}" class="button button--primary" download="{{ download_info.excel_file }}">
+            <a href="/submissions/{{ receipt.reference }}/report" class="button button--primary" download="{{ report }}">
                 Download Excel Report
             </a>
         </div>
@@ -57,7 +55,5 @@
 {% endblock %}
 
 {% block scripts %}
-{% if submitted_draft_id %}
 <script type="module" src="{{ static_asset_prefix }}/js/draft-success.js"></script>
-{% endif %}
 {% endblock %}

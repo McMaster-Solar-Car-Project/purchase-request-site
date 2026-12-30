@@ -21,7 +21,7 @@ assert os.environ['DATABASE_URL']=='postgresql://postgres@postgres/postgres'
 with SessionLocal.begin() as db:
     for i in range(1,5):
         email=f'user{i}@example.org'
-        db.add(User(name=f'Member {i}',email=email,personal_email='payments@example.org',login_email=email,team='Software',address='123 Test Street',email_verified=True,enabled=True,password_hash=hasher.hash('synthetic member password'),
+        db.add(User(name=f'Member {i}',email=email,personal_email='payments@example.org',login_email=email,team='Firmware',address='123 Test Street',email_verified=True,enabled=True,password_hash=hasher.hash('synthetic member password'),
             signature_data=b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yY6kAAAAASUVORK5CYII='),
             void_cheque=b'%PDF-private'))
 """
@@ -47,8 +47,7 @@ def app_origin():
             shutil.copytree(
                 name, root / name, ignore=shutil.ignore_patterns("__pycache__", "logs")
             )
-        with (root / ".env").open("w") as config:
-            config.write(Path(".env.example").read_text())
+        shutil.copy(".env.example", root / ".env")
         env = {
             k: v
             for k, v in os.environ.items()
@@ -515,3 +514,29 @@ def test_currency_precision_and_upload_rejection_without_indexeddb(
     card.locator("[data-action=remove]").press("Enter")
     page.locator("#empty").wait_for()
     ready(page)
+
+
+@pytest.mark.parametrize(
+    ("field", "name", "mime"),
+    [
+        ("signature", "signature.png", "image/png"),
+        ("void_cheque", "cheque.pdf", "application/pdf"),
+    ],
+)
+def test_profile_rejects_large_replacement_without_losing_edits(
+    other_member, app_origin, field, name, mime
+):
+    page = other_member
+    page.goto(app_origin + "/edit-profile")
+    page.locator("#address").fill("New address")
+    upload = page.locator(f"#{field}")
+    limit = int(upload.get_attribute("data-max-bytes"))
+    upload.set_input_files({"name": name, "mimeType": mime, "buffer": bytes(limit + 1)})
+    assert upload.get_attribute("data-limit") in upload.evaluate(
+        "el => el.validationMessage"
+    )
+    page.get_by_role("button", name="Update Information").click()
+    assert page.locator("#address").input_value() == "New address"
+    assert upload.evaluate("el => document.activeElement === el")
+    upload.set_input_files({"name": name, "mimeType": mime, "buffer": bytes(limit)})
+    assert upload.evaluate("el => el.validity.valid")
