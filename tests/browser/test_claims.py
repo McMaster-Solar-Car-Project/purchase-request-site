@@ -12,6 +12,8 @@ from uuid import uuid4
 import pytest
 from openpyxl import load_workbook
 
+from tests.conftest import TINY_PNG_BYTES
+
 playwright = pytest.importorskip("playwright.sync_api")
 SEED = """
 import os
@@ -23,8 +25,12 @@ assert os.environ['DATABASE_URL']=='postgresql://postgres@postgres/postgres'
 api=firebase()
 assert api.emulated and os.environ["FIREBASE_PROJECT_ID"] == "demo-purchase"
 api.create_user(uid="disabled",email="user6@example.org",password="LocalOnly123!",disabled=True)
+# Ordinary Console-style account with a generated UID and no custom claims.
+api.create_user(email="user7@example.org",password="LocalOnly123!",email_verified=False)
 for i in range(6):
     uid=f'purchase:{i}' if i in range(1,5) else f'other_{i}'
+    if i==0:
+        uid="invite:unfinished"
     api.create_user(uid=uid,email=f'user{i}@example.org',password='LocalOnly123!',email_verified=True)
     if i:
         api.set_custom_user_claims(uid, {'purchase_member':i if i!=5 else 'new'})
@@ -318,34 +324,75 @@ def test_reset_error_and_unregistered_email(browser, app_origin):
         page.context.close()
 
 
+def reset_in_emulator(page, app_origin, address):
+    page.goto(f"{app_origin}/login")
+    endpoint = page.locator(".auth-card").get_attribute("data-emulator")
+    assert endpoint.startswith("http://127.0.0.1:")
+    index = endpoint + "/emulator/v1/projects/demo-purchase/oobCodes"
+    page.get_by_label("Sign-in email").fill(address)
+    page.get_by_role("button", name="Set or reset password").click()
+    check_reset_confirmation(page, address, "Back to sign in")
+    codes = page.request.get(index).json()["oobCodes"]
+    code = next(c for c in reversed(codes) if c["email"] == address)
+    assert code["requestType"] == "PASSWORD_RESET"
+    # Only the local emulator's outbox is readable. No reset link leaves this test.
+    url = (
+        endpoint
+        + "/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=local-only"
+    )
+    secret = secrets.token_urlsafe(18)
+    body = {"oobCode": code["oobCode"], "newPassword": secret}
+    assert page.request.post(url, data=body).status == 200
+    assert page.request.post(url, data=body).status == 400
+    return secret
+
+
+def test_console_member_setup_and_return(browser, app_origin):
+    page = new_page(browser, app_origin, True)
+    try:
+        sign_in(page, app_origin, 7)
+        page.get_by_text("Verify your email", exact=False).wait_for()
+        assert page.request.get(app_origin + "/api/drafts/current").status == 401
+        password = reset_in_emulator(page, app_origin, "user7@example.org")
+        sign_in(page, app_origin, 7, password)
+        page.wait_for_url("**/home")
+        page.get_by_role("link", name="Complete profile").click()
+        assert page.locator("#name").input_value() == ""
+        page.locator("#name").fill("Console member")
+        page.locator("#email").fill("finance@example.org")
+        page.locator("#personal_email").fill("payments@example.org")
+        page.locator("#address").fill("123 Test Street")
+        page.locator("#team").select_option("Firmware")
+        page.locator("#signature").set_input_files(
+            {"name": "signature.png", "mimeType": "image/png", "buffer": TINY_PNG_BYTES}
+        )
+        page.locator("#void_cheque").set_input_files(
+            {"name": "test.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-test"}
+        )
+        page.get_by_role("button", name="Save profile").click()
+        page.wait_for_url("**/home?updated=true")
+        owner = page.request.get(app_origin + "/api/drafts/current").json()["owner"]
+        assert owner not in (1, 2, 3, 4, 77)
+        page.get_by_role("button", name="Sign out").click()
+        page.wait_for_url("**/login")
+        sign_in(page, app_origin, 7, password)
+        page.wait_for_url("**/home")
+        assert page.get_by_text("Console member", exact=True).is_visible()
+        assert page.get_by_text("Signed in as user7@example.org").is_visible()
+        assert (
+            page.request.get(app_origin + "/api/drafts/current").json()["owner"]
+            == owner
+        )
+    finally:
+        page.context.close()
+
+
 def test_first_password_reset_and_revocation(browser, app_origin):
     page = new_page(browser, app_origin, True)
     second = new_page(browser, app_origin)
 
-    def reset():
-        second.goto(f"{app_origin}/login")
-        endpoint = second.locator(".auth-card").get_attribute("data-emulator")
-        assert endpoint.startswith("http://127.0.0.1:")
-        index = endpoint + "/emulator/v1/projects/demo-purchase/oobCodes"
-        second.get_by_label("Sign-in email").fill("user77@example.org")
-        second.get_by_role("button", name="Set or reset password").click()
-        check_reset_confirmation(second, "user77@example.org", "Back to sign in")
-        codes = second.request.get(index).json()["oobCodes"]
-        code = next(c for c in reversed(codes) if c["email"] == "user77@example.org")
-        assert code["requestType"] == "PASSWORD_RESET"
-        # Only the local emulator's outbox is readable. No reset link leaves this test.
-        url = (
-            endpoint
-            + "/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=local-only"
-        )
-        secret = secrets.token_urlsafe(18)
-        body = {"oobCode": code["oobCode"], "newPassword": secret}
-        assert second.request.post(url, data=body).status == 200
-        assert second.request.post(url, data=body).status == 400
-        return secret
-
     try:
-        secret = reset()
+        secret = reset_in_emulator(second, app_origin, "user77@example.org")
         sign_in(page, app_origin, 77, secret)
         page.wait_for_url("**/home")
         assert (
@@ -364,7 +411,7 @@ def test_first_password_reset_and_revocation(browser, app_origin):
         page.wait_for_url("**/home")
         # Firebase's token revocation timestamps have one-second resolution.
         time.sleep(1.05)
-        replacement = reset()
+        replacement = reset_in_emulator(second, app_origin, "user77@example.org")
         assert page.request.get(app_origin + "/api/drafts/current").status == 401
         sign_in(second, app_origin, 77, replacement)
         second.wait_for_url("**/home")

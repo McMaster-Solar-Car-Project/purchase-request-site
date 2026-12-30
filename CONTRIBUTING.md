@@ -141,11 +141,24 @@ Repeat to resume. Both commands accept `--roster PATH`. Use a direct Neon connec
 The migration removes old credentials. Only a verified Firebase identity with a
 matching administrator grant can claim the original member ID.
 
-Use `docker compose exec app python -m src.accounts invite-new EMAIL` for new members
-or `disable ID` and `enable ID` for linked accounts. Members use **Set or reset
-password** on their first visit. Signing out ends all site sessions for the member.
-If an invitation stops before approval, rerun `invite-new` with the same email.
-The command resumes only an unverified invitation it can identify by its reserved UID.
+### Adding a member
+
+1. In Firebase Console, open **Authentication → Users → Add user**. Enter the
+   approved email and generate a unique random password. Don't share it.
+2. Ask the member to enter that email on the site, choose **Set or reset
+   password**, follow the email link and sign in.
+3. The first verified sign-in creates a blank Neon profile linked to the Firebase
+   UID. The member can then choose **Complete profile**. Disable access in
+   Firebase when someone leaves. Recreating a login won't recover old claims.
+
+Use a dedicated Firebase project for the site. The app checks that public signup
+is disabled before accepting a password-only account without a grant. Firebase
+user records don't identify who created the account. If signup was ever open,
+review those accounts first. Keep imported members' grants intact.
+
+The operator CLI (`uv run python -m src.accounts`) still supports `lookup EMAIL`,
+`disable ID` and `enable ID` from a trusted environment. To resume an interrupted
+CLI invitation, repeat `invite-new EMAIL` with the same address.
 
 ## Making Changes
 
