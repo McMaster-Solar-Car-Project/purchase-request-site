@@ -3,7 +3,12 @@
     "site": "solar-car-purchase-requests",
     "public": "hosting",
     "ignore": ["**/.*", "**/node_modules/**"],
+    "redirects": [
+      { "source": "/", "destination": "https://137.184.172.99:9443/login", "type": 302 },
+      { "source": "/index.html", "destination": "/", "type": 302 }
+    ],
     "rewrites": [
+      { "source": "/about", "destination": "/about.html" },
       { "source": "/privacy", "destination": "/privacy.html" }
     ],
     "headers": [

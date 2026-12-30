@@ -19,15 +19,19 @@ logger = logging.getLogger(__name__)
 
 
 def eligible(user: auth.UserRecord) -> bool:
+    if user.disabled or not user.email:
+        return False
     approval = accounts.member_approval(user)
-    if user.disabled or not approval:
+    if not approval:
         return False
     # Imported members have no binding until the first successful sign-in.
     with SessionLocal() as db:
         query = select(User.id, User.enabled, User.firebase_uid)
         if approval == "new":
             row = db.execute(query.where(User.firebase_uid == user.uid)).one_or_none()
-            return row is None or row.enabled
+            if row is not None:
+                return row.enabled
+            return not accounts.login_in_use(db, user.uid, user.email)
         row = db.execute(query.where(User.id == approval)).one_or_none()
         return row is not None and (
             row.firebase_uid is None or (row.firebase_uid == user.uid and row.enabled)

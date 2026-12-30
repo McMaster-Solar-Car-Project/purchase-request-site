@@ -91,10 +91,15 @@ Grant Firebase Authentication Admin, enable Sheets and Drive, and give the servi
 account edit access to the Finance spreadsheet. For a Shared Drive, grant access
 to the destination folder too and leave both Drive overrides empty.
 
-Firebase Hosting serves only the public homepage and privacy policy in `hosting/`.
-Keep the Google verification HTML file there. To update those pages, run
+Firebase Hosting redirects `/` to the member sign-in page. Keep the Google verification
+file in `hosting/`. Use `https://solar-car-purchase-requests.web.app/about` as the
+Google OAuth application homepage and keep `/privacy` as its privacy policy.
+If the OAuth homepage still points to `/`, publish `/about` first with the old
+`index.html` and no redirects. Switch the OAuth homepage to `/about` and wait
+for that change to take effect before publishing the redirect.
+To publish the Hosting changes, run
 `firebase deploy --only hosting:solar-car-purchase-requests --project solar-car-purchase-requests`.
-If the server address changes, update the sign-in link in `hosting/index.html`.
+If the server address changes, update the root redirect in `firebase.json`.
 
 For My Drive, use a Desktop OAuth 2.0 client with the consent screen in production.
 Run this once on a trusted computer using the club's Google account.
@@ -136,11 +141,24 @@ Repeat to resume. Both commands accept `--roster PATH`. Use a direct Neon connec
 The migration removes old credentials. Only a verified Firebase identity with a
 matching administrator grant can claim the original member ID.
 
-Use `docker compose exec app python -m src.accounts invite-new EMAIL` for new members
-or `disable ID` and `enable ID` for linked accounts. Members use **Set or reset
-password** on their first visit. Signing out ends all site sessions for the member.
-If an invitation stops before approval, rerun `invite-new` with the same email.
-The command resumes only an unverified invitation it can identify by its reserved UID.
+### Adding a member
+
+1. In Firebase Console, open **Authentication → Users → Add user**. Enter the
+   approved email and generate a unique random password. Don't share it.
+2. Ask the member to enter that email on the site, choose **Set or reset
+   password**, follow the email link and sign in.
+3. The first verified sign-in creates a blank Neon profile linked to the Firebase
+   UID. The member can then choose **Complete profile**. Disable access in
+   Firebase when someone leaves. Recreating a login won't recover old claims.
+
+Use a dedicated Firebase project for the site. The app checks that public signup
+is disabled before accepting a password-only account without a grant. Firebase
+user records don't identify who created the account. If signup was ever open,
+review those accounts first. Keep imported members' grants intact.
+
+The operator CLI (`uv run python -m src.accounts`) still supports `lookup EMAIL`,
+`disable ID` and `enable ID` from a trusted environment. To resume an interrupted
+CLI invitation, repeat `invite-new EMAIL` with the same address.
 
 ## Making Changes
 

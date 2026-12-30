@@ -4,9 +4,11 @@ from src.db.schema import User
 def test_home_page_renders_main_menu(signed_in_client) -> None:
     response = signed_in_client.get("/home")
     assert response.status_code == 200
-    assert "Purchase Request Home" in response.text
+    assert "<h1>Purchase requests</h1>" in response.text
     assert "User 1" in response.text
-    assert "Create and submit purchase requests." in response.text
+    assert "Current draft" in response.text
+    assert "Claim history" in response.text
+    assert "Edit profile" in response.text
     assert "batches" not in response.text
     assert "Open Dashboard" not in response.text
     assert 'href="/dashboard"' in response.text
@@ -19,7 +21,7 @@ def test_home_page_renders_main_menu(signed_in_client) -> None:
 def test_home_page_renders_profile_update_success(signed_in_client) -> None:
     response = signed_in_client.get("/home?updated=true")
     assert response.status_code == 200
-    assert "Your profile has been updated successfully." in response.text
+    assert "Profile saved." in response.text
 
 
 def test_home_page_warns_when_profile_is_incomplete(site, signed_in_client) -> None:
@@ -30,7 +32,10 @@ def test_home_page_warns_when_profile_is_incomplete(site, signed_in_client) -> N
     response = signed_in_client.get("/home")
     assert response.status_code == 200
     assert "Your profile is incomplete" in response.text
-    assert "Edit Information" in response.text
+    assert "Complete profile" in response.text
+    assert response.text.count('href="/edit-profile"') == 1
+    assert 'href="/dashboard"' not in response.text
+    assert 'href="/submissions"' in response.text
 
 
 def test_home_page_redirects_unauthenticated_users(site) -> None:

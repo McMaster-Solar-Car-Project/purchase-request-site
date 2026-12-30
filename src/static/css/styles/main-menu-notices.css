@@ -3,72 +3,55 @@
 }
 
 .main-menu-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 1rem;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
 }
 
 .main-menu-action {
-  display: flex;
-  min-height: 11.5rem;
-  flex-direction: column;
-  align-items: flex-start;
-  border-color: var(--line);
-  background: var(--surface);
-  color: var(--ink);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.4rem 1.25rem;
   padding: clamp(1.1rem, 2vw, 1.5rem);
-  transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    transform 180ms ease,
-    box-shadow 180ms ease;
+  transition: background-color 180ms ease;
+}
+
+.main-menu-action + .main-menu-action {
+  border-top: 1px solid var(--line);
+}
+
+.main-menu-action::after {
+  content: "";
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+  width: 0.65rem;
+  height: 0.65rem;
+  border: solid currentColor;
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
 }
 
 .main-menu-action:hover,
-.main-menu-action:focus-visible {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--surface), var(--accent) 12%);
-  box-shadow: 0 0 0 3px rgba(242, 184, 75, 0.18);
-  transform: translateY(-2px);
+.main-menu-actions .main-menu-action:focus-visible {
+  background-color: var(--surface-soft);
+  outline-offset: -3px;
 }
 
 .main-menu-action--primary {
-  border-color: color-mix(in srgb, var(--accent), transparent 28%);
-  background:
-    linear-gradient(135deg, rgba(242, 184, 75, 0.15), rgba(86, 214, 208, 0.05)),
-    var(--surface);
-}
-
-.main-menu-action--profile {
-  border-color: color-mix(in srgb, var(--accent-cool), transparent 50%);
-}
-
-.main-menu-action__label {
+  background-color: color-mix(in srgb, var(--accent), transparent 90%);
   color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.045em;
-  text-transform: uppercase;
-}
-
-.main-menu-action--profile .main-menu-action__label {
-  color: var(--accent-cool);
 }
 
 .main-menu-action__title {
-  margin-top: 0.5rem;
-  color: var(--ink);
   font-family: var(--font-display);
-  font-size: clamp(1.65rem, 3vw, 2.05rem);
+  font-size: clamp(1.35rem, 3vw, 1.65rem);
   font-weight: 800;
   line-height: 1.05;
   overflow-wrap: anywhere;
 }
 
 .main-menu-action__copy {
-  max-width: 360px;
-  margin-top: 0.6rem;
   color: var(--muted);
   line-height: 1.5;
 }
@@ -83,12 +66,6 @@
   font-weight: 800;
 }
 
-.notice a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 .notice--success {
   --notice-bg: color-mix(in srgb, var(--success), transparent 86%);
   --notice-line: color-mix(in srgb, var(--success), transparent 52%);
@@ -99,10 +76,4 @@
   --notice-bg: color-mix(in srgb, var(--danger), transparent 86%);
   --notice-line: color-mix(in srgb, var(--danger), transparent 52%);
   --notice-ink: var(--danger);
-}
-
-.notice--warning {
-  --notice-bg: color-mix(in srgb, var(--warning), transparent 88%);
-  --notice-line: color-mix(in srgb, var(--warning), transparent 48%);
-  --notice-ink: var(--warning);
 }

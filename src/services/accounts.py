@@ -6,14 +6,20 @@ from functools import cache
 from typing import NamedTuple
 
 import firebase_admin
+import httplib2
 import requests
 from fastapi import HTTPException, Request
 from firebase_admin import auth, credentials, exceptions
 from google.auth.exceptions import GoogleAuthError
-from sqlalchemy import select
+from google_auth_httplib2 import AuthorizedHttp
+from googleapiclient.discovery import build
+from googleapiclient.errors import Error as GoogleApiError
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
+from src.core.identity import normalize_email
 from src.core.settings import get_settings
 from src.db.models import User
 
@@ -59,16 +65,61 @@ def provider():
         raise HTTPException(503) from None
 
 
-def member_approval(user: auth.UserRecord) -> int | str | None:
-    approval = (user.custom_claims or {}).get("purchase_member")
+def admin_only_signup() -> bool:
+    """Firebase user records don't identify who created the account."""
+    settings = get_settings()
+    if settings.is_testing:
+        settings.require_firebase()
+        return True  # Isolated demo project and local Auth emulator only.
+    try:
+        http = AuthorizedHttp(
+            firebase_app().credential.get_credential(), http=httplib2.Http(timeout=5)
+        )
+        with build("identitytoolkit", "v2", http=http, static_discovery=True) as api:
+            config = (
+                api.projects()
+                .getConfig(
+                    name=f"projects/{settings.firebase_project_id}/config",
+                    fields="client/permissions/disabledUserSignup",
+                )
+                .execute(num_retries=0)
+            )
+        return config["client"]["permissions"]["disabledUserSignup"] is True
+    except (
+        GoogleApiError,
+        GoogleAuthError,
+        httplib2.HttpLib2Error,
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ):
+        raise HTTPException(503) from None
+
+
+def member_approval(
+    user: auth.UserRecord, *, linked_only: bool = False
+) -> int | str | None:
+    claims = user.custom_claims or {}
+    approval = claims.get("purchase_member")
     if type(approval) is int and 0 < approval <= 2**31 - 1:
         return approval if user.uid == f"purchase:{approval}" else None
     if approval == "new" and not user.uid.startswith("purchase:"):
         return "new"
+    # Never treat an incomplete import, interrupted invitation or invalid
+    # grant as a new Console member. A session can only reuse its bound UID.
+    if (
+        not claims
+        and not user.uid.startswith(("purchase:", "invite:"))
+        and normalize_email(user.email or "")
+        and [p.provider_id for p in user.provider_data] == ["password"]
+        and (linked_only or admin_only_signup())
+    ):
+        return "new"
     return None
 
 
-def active_identity(uid: str, auth_time: int) -> Identity:
+def active_identity(uid: str, auth_time: int, *, linked_only: bool = False) -> Identity:
     # Read the current grant, not a potentially stale copy from an ID token.
     with provider() as api:
         user = api.get_user(uid)
@@ -81,7 +132,7 @@ def active_identity(uid: str, auth_time: int) -> Identity:
         or user.tokens_valid_after_timestamp > auth_time * 1000
     ):
         raise HTTPException(401)
-    approval = member_approval(user)
+    approval = member_approval(user, linked_only=linked_only)
     if approval is None:
         raise HTTPException(403)
     return Identity(uid, auth_time, user.email, approval)
@@ -111,7 +162,20 @@ def authenticate(request: Request) -> Identity:
     return current
 
 
-def authorize(db: Session, identity: Identity) -> tuple[int, int]:
+def login_in_use(db: Session, uid: str, email: str) -> bool:
+    """A recreated login needs review. Never inherit a profile by email."""
+    return (
+        db.scalar(
+            select(User.id).where(
+                func.lower(User.login_email) == email.lower(),
+                User.firebase_uid.is_distinct_from(uid),
+            )
+        )
+        is not None
+    )
+
+
+def _bind_member(db: Session, identity: Identity) -> User:
     """Bind once. A contact address can never select or move a claim."""
     approval = identity.approval
     existing = type(approval) is int and 0 < approval <= 2**31 - 1
@@ -122,7 +186,8 @@ def authorize(db: Session, identity: Identity) -> tuple[int, int]:
         .options(defer(User.signature_data), defer(User.void_cheque))
         .with_for_update()
     )
-    user = db.scalar(members.where(User.firebase_uid == identity.subject))
+    linked = members.where(User.firebase_uid == identity.subject)
+    user = db.scalar(linked)
     if user:
         if not user.enabled or (existing and approval != user.id):
             raise HTTPException(403)
@@ -133,18 +198,33 @@ def authorize(db: Session, identity: Identity) -> tuple[int, int]:
         user.enabled = True
         user.firebase_uid = identity.subject
     else:
-        user = User(
-            name="",
-            email="",
-            personal_email="",
-            address="",
-            team="",
-            enabled=True,
-            firebase_uid=identity.subject,
+        if login_in_use(db, identity.subject, identity.email):
+            raise HTTPException(403)
+        # Two devices can complete the first login at the same time.
+        db.execute(
+            insert(User)
+            .values(
+                name="",
+                email="",
+                personal_email="",
+                address="",
+                team="",
+                enabled=True,
+                firebase_uid=identity.subject,
+                login_email=identity.email,
+            )
+            .on_conflict_do_nothing(index_elements=[User.firebase_uid])
         )
-        db.add(user)
+        user = db.scalar(linked)
+        if user is None or not user.enabled or user.login_email != identity.email:
+            raise HTTPException(403)
     user.login_email = identity.email
+    return user
+
+
+def authorize(db: Session, identity: Identity) -> tuple[int, int]:
     try:
+        user = _bind_member(db, identity)
         db.flush()
         result = user.id, user.session_version
         db.commit()

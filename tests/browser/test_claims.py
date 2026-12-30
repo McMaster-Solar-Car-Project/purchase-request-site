@@ -12,6 +12,8 @@ from uuid import uuid4
 import pytest
 from openpyxl import load_workbook
 
+from tests.conftest import TINY_PNG_BYTES
+
 playwright = pytest.importorskip("playwright.sync_api")
 SEED = """
 import os
@@ -22,8 +24,13 @@ from import_members import provision
 assert os.environ['DATABASE_URL']=='postgresql://postgres@postgres/postgres'
 api=firebase()
 assert api.emulated and os.environ["FIREBASE_PROJECT_ID"] == "demo-purchase"
+api.create_user(uid="disabled",email="user6@example.org",password="LocalOnly123!",disabled=True)
+# Ordinary Console-style account with a generated UID and no custom claims.
+api.create_user(email="user7@example.org",password="LocalOnly123!",email_verified=False)
 for i in range(6):
     uid=f'purchase:{i}' if i in range(1,5) else f'other_{i}'
+    if i==0:
+        uid="invite:unfinished"
     api.create_user(uid=uid,email=f'user{i}@example.org',password='LocalOnly123!',email_verified=True)
     if i:
         api.set_custom_user_claims(uid, {'purchase_member':i if i!=5 else 'new'})
@@ -186,19 +193,68 @@ def device(browser, origin, number, mobile=False):
     return page
 
 
+@pytest.mark.parametrize(("mobile", "number"), [(False, 1), (True, 99)])
+def test_sign_in_feedback_and_retry(browser, app_origin, mobile, number):
+    page = new_page(browser, app_origin, mobile)
+    try:
+        # Pause only the emulator request so the pending state is observable.
+        pending = []
+        endpoint = "**/accounts:signInWithPassword?*"
+        page.route(endpoint, lambda route: pending.append(route), times=1)
+        with page.expect_request(endpoint):
+            sign_in(page, app_origin, number, "wrong-password")
+        button = page.get_by_role("button", name="Signing in…")
+        button.wait_for()
+        assert button.is_disabled()
+        assert button.evaluate("""el => {
+            const text = document.createRange();
+            text.selectNodeContents(el);
+            const rect = text.getBoundingClientRect();
+            return Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1;
+        }""")
+        pending[0].continue_()
+        alert = page.get_by_role("alert")
+        alert.wait_for()
+        assert alert.inner_text() == "Incorrect email or password."
+        assert alert.evaluate("el => getComputedStyle(el).textAlign === 'center'")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        email = page.get_by_label("Sign-in email")
+        password = page.get_by_label("Password", exact=True)
+        assert email.input_value() == f"user{number}@example.org"
+        assert password.input_value() == ""
+        assert password.evaluate("el => el === document.activeElement")
+        email.fill("user1@example.org")
+        password.fill("LocalOnly123!")
+        assert alert.is_hidden()
+        password.press("Enter")
+        page.wait_for_url("**/home")
+    finally:
+        page.context.close()
+
+
 def test_firebase_approval_and_settings(browser, app_origin):
     page = new_page(browser, app_origin, True)
     try:
+        sign_in(page, app_origin, 6)
+        page.get_by_text("Sign-in is disabled. Contact the club for help.").wait_for()
         sign_in(page, app_origin, 0)
         page.get_by_text("This account needs club approval", exact=False).wait_for()
         assert page.request.get(app_origin + "/api/drafts/current").status == 401
         sign_in(page, app_origin, 5)
         page.wait_for_url("**/home")
         page.get_by_text("Your profile is incomplete", exact=False).wait_for()
+        page.get_by_role("link", name="Complete profile").click()
+        assert page.locator("#signature").evaluate("el => el.required")
+        assert page.locator("#void_cheque").evaluate("el => el.required")
+        page.get_by_role("link", name="Home").click()
         page.get_by_role("link", name="Account settings").click()
         assert page.get_by_label("Sign-in email").input_value() == "user5@example.org"
+        page.get_by_label("Current password").fill("wrong-password")
+        page.get_by_label("New password").fill("NewLocalOnly123!")
+        page.get_by_role("button", name="Change password").click()
+        page.get_by_text("Incorrect current password.").wait_for()
         page.get_by_role("link", name="Back to home").click()
-        page.get_by_role("button", name="Logout").click()
+        page.get_by_role("button", name="Sign out").click()
         page.wait_for_url("**/login")
         assert page.request.get(app_origin + "/api/drafts/current").status == 401
     finally:
@@ -268,34 +324,75 @@ def test_reset_error_and_unregistered_email(browser, app_origin):
         page.context.close()
 
 
+def reset_in_emulator(page, app_origin, address):
+    page.goto(f"{app_origin}/login")
+    endpoint = page.locator(".auth-card").get_attribute("data-emulator")
+    assert endpoint.startswith("http://127.0.0.1:")
+    index = endpoint + "/emulator/v1/projects/demo-purchase/oobCodes"
+    page.get_by_label("Sign-in email").fill(address)
+    page.get_by_role("button", name="Set or reset password").click()
+    check_reset_confirmation(page, address, "Back to sign in")
+    codes = page.request.get(index).json()["oobCodes"]
+    code = next(c for c in reversed(codes) if c["email"] == address)
+    assert code["requestType"] == "PASSWORD_RESET"
+    # Only the local emulator's outbox is readable. No reset link leaves this test.
+    url = (
+        endpoint
+        + "/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=local-only"
+    )
+    secret = secrets.token_urlsafe(18)
+    body = {"oobCode": code["oobCode"], "newPassword": secret}
+    assert page.request.post(url, data=body).status == 200
+    assert page.request.post(url, data=body).status == 400
+    return secret
+
+
+def test_console_member_setup_and_return(browser, app_origin):
+    page = new_page(browser, app_origin, True)
+    try:
+        sign_in(page, app_origin, 7)
+        page.get_by_text("Verify your email", exact=False).wait_for()
+        assert page.request.get(app_origin + "/api/drafts/current").status == 401
+        password = reset_in_emulator(page, app_origin, "user7@example.org")
+        sign_in(page, app_origin, 7, password)
+        page.wait_for_url("**/home")
+        page.get_by_role("link", name="Complete profile").click()
+        assert page.locator("#name").input_value() == ""
+        page.locator("#name").fill("Console member")
+        page.locator("#email").fill("finance@example.org")
+        page.locator("#personal_email").fill("payments@example.org")
+        page.locator("#address").fill("123 Test Street")
+        page.locator("#team").select_option("Firmware")
+        page.locator("#signature").set_input_files(
+            {"name": "signature.png", "mimeType": "image/png", "buffer": TINY_PNG_BYTES}
+        )
+        page.locator("#void_cheque").set_input_files(
+            {"name": "test.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-test"}
+        )
+        page.get_by_role("button", name="Save profile").click()
+        page.wait_for_url("**/home?updated=true")
+        owner = page.request.get(app_origin + "/api/drafts/current").json()["owner"]
+        assert owner not in (1, 2, 3, 4, 77)
+        page.get_by_role("button", name="Sign out").click()
+        page.wait_for_url("**/login")
+        sign_in(page, app_origin, 7, password)
+        page.wait_for_url("**/home")
+        assert page.get_by_text("Console member", exact=True).is_visible()
+        assert page.get_by_text("Signed in as user7@example.org").is_visible()
+        assert (
+            page.request.get(app_origin + "/api/drafts/current").json()["owner"]
+            == owner
+        )
+    finally:
+        page.context.close()
+
+
 def test_first_password_reset_and_revocation(browser, app_origin):
     page = new_page(browser, app_origin, True)
     second = new_page(browser, app_origin)
 
-    def reset():
-        second.goto(f"{app_origin}/login")
-        endpoint = second.locator(".auth-card").get_attribute("data-emulator")
-        assert endpoint.startswith("http://127.0.0.1:")
-        index = endpoint + "/emulator/v1/projects/demo-purchase/oobCodes"
-        second.get_by_label("Sign-in email").fill("user77@example.org")
-        second.get_by_role("button", name="Set or reset password").click()
-        check_reset_confirmation(second, "user77@example.org", "Back to sign in")
-        codes = second.request.get(index).json()["oobCodes"]
-        code = next(c for c in reversed(codes) if c["email"] == "user77@example.org")
-        assert code["requestType"] == "PASSWORD_RESET"
-        # Only the local emulator's outbox is readable. No reset link leaves this test.
-        url = (
-            endpoint
-            + "/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=local-only"
-        )
-        secret = secrets.token_urlsafe(18)
-        body = {"oobCode": code["oobCode"], "newPassword": secret}
-        assert second.request.post(url, data=body).status == 200
-        assert second.request.post(url, data=body).status == 400
-        return secret
-
     try:
-        secret = reset()
+        secret = reset_in_emulator(second, app_origin, "user77@example.org")
         sign_in(page, app_origin, 77, secret)
         page.wait_for_url("**/home")
         assert (
@@ -314,7 +411,7 @@ def test_first_password_reset_and_revocation(browser, app_origin):
         page.wait_for_url("**/home")
         # Firebase's token revocation timestamps have one-second resolution.
         time.sleep(1.05)
-        replacement = reset()
+        replacement = reset_in_emulator(second, app_origin, "user77@example.org")
         assert page.request.get(app_origin + "/api/drafts/current").status == 401
         sign_in(second, app_origin, 77, replacement)
         second.wait_for_url("**/home")
@@ -377,9 +474,12 @@ def details(card, vendor, price, usd=False):
 def submit(page):
     page.locator("#review").click()
     page.locator("#review-profile").get_by_text("Member 1", exact=False).wait_for()
+    amount = page.locator("#review-total").inner_text()
     page.locator("#submit").click()
     page.wait_for_url("**/success?submission_id=*")
-    return page.locator(".status-card strong").first.inner_text().split()[-1]
+    assert page.get_by_role("heading", name=amount).is_visible()
+    assert page.get_by_text("Queued for delivery to Finance").is_visible()
+    return page.locator(".reference span").inner_text()
 
 
 @pytest.fixture(scope="module")
@@ -469,7 +569,7 @@ def test_stale_tab_review_and_previous_report(
     saved(laptop)
     assert laptop.locator("#total").inner_text() == "180.26"
     ref = submit(laptop)
-    laptop.get_by_role("button", name="Logout").click()
+    laptop.get_by_role("button", name="Sign out").click()
     laptop.wait_for_url("**/login")
     login(laptop, app_origin, 1)
     assert not laptop.locator(".purchase").count()
@@ -645,7 +745,7 @@ def test_profile_rejects_large_replacement_without_losing_edits(
     assert upload.get_attribute("data-limit") in upload.evaluate(
         "el => el.validationMessage"
     )
-    page.get_by_role("button", name="Update Information").click()
+    page.get_by_role("button", name="Save profile").click()
     assert page.locator("#address").input_value() == "New address"
     assert upload.evaluate("el => document.activeElement === el")
     upload.set_input_files({"name": name, "mimeType": mime, "buffer": bytes(limit)})

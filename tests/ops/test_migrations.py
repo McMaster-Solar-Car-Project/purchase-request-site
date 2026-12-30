@@ -227,6 +227,31 @@ def test_shared_legacy_credentials_and_ambiguous_contacts_require_club_invite(le
     assert rows(legacy) == before
 
 
+def test_concurrent_first_sign_ins_share_one_profile(db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy.orm import Session
+
+    from src.services.accounts import Identity, authorize
+
+    command.upgrade(CONFIG, "head")
+    barrier = Barrier(2)
+    identity = Identity("console-user", 10, "new@example.org", "new")
+
+    def login():
+        with Session(db) as session:
+            barrier.wait(timeout=5)
+            return authorize(session, identity)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.submit(login), pool.submit(login)
+        assert first.result() == second.result()
+    with Session(db) as session:
+        member = session.scalars(sa.select(User)).one()
+        assert member.firebase_uid == identity.subject and member.enabled
+
+
 def test_concurrent_approvals_bind_only_once(legacy):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier

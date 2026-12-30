@@ -3,7 +3,7 @@
 import re
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from firebase_admin import exceptions
@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from src import accounts as operator
 from src.db.models import User
+from src.services import accounts
 from tests.conftest import FakeFirebase
 
 
@@ -186,6 +187,124 @@ def test_new_invitation_only_provisions_once(site, firebase):
         member = db.scalars(select(User).where(User.firebase_uid == "new_5")).one()
         assert member.id not in (1, 2) and member.enabled
         assert not member.email and not member.personal_email and not member.void_cheque
+
+
+@pytest.fixture
+def console_user(firebase):
+    user = firebase.users["new_5"]
+    user.provider_data = [SimpleNamespace(provider_id="password")]
+    user.custom_claims = None
+    return user
+
+
+def test_console_setup_creates_profile_only_on_verified_login(
+    site, firebase, reset_sender, console_user, monkeypatch
+):
+    client, sessions = site
+    firebase.get_user_by_email.return_value = console_user
+    console_user.email_verified = False
+    data = {"csrf_token": csrf(client), "email": console_user.email}
+    assert client.post("/password-reset", data=data).status_code == 202
+    assert reset_sender.call_args.args[1] == console_user.email
+    assert login(client, firebase.token(5)).status_code == 401
+    with sessions() as db:
+        assert db.query(User).count() == 2
+
+    console_user.email_verified = True
+    assert login(client, firebase.token(5)).status_code == 204
+    with sessions.begin() as db:
+        member = db.scalars(select(User).filter_by(firebase_uid=console_user.uid)).one()
+        assert member.login_email == console_user.email
+        assert member.enabled and member.role == "member"
+        assert member.name == member.email == member.personal_email == ""
+        member.name = "Saved name"
+        owner = member.id
+    assert login(client, firebase.token(5)).status_code == 204
+    # A bound session still checks Firebase revocation without another config read.
+    monkeypatch.setattr(accounts, "admin_only_signup", Mock(side_effect=AssertionError))
+    assert client.get("/api/drafts/current").json()["owner"] == owner
+    assert 'value="Saved name"' in client.get("/edit-profile").text
+    console_user.disabled = True
+    assert client.get("/api/drafts/current").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "reserved",
+        "interrupted",
+        "provider",
+        "claim",
+        "duplicate",
+        "unlinked",
+        "disabled",
+    ],
+)
+def test_console_onboarding_rejects_conflicts(
+    site, firebase, reset_sender, console_user, reason
+):
+    client, sessions = site
+    if reason == "reserved":
+        console_user.uid = "purchase:3"
+    elif reason == "interrupted":
+        console_user.uid = "invite:unfinished"
+    elif reason == "provider":
+        console_user.provider_data.append(SimpleNamespace(provider_id="google.com"))
+    elif reason == "claim":
+        console_user.custom_claims = {"purchase_member": None}
+    elif reason in ("duplicate", "unlinked"):
+        console_user.email = "user1@example.com"
+        if reason == "unlinked":
+            with sessions.begin() as db:
+                db.get(User, 1).firebase_uid = None
+    else:
+        with sessions.begin() as db:
+            db.get(User, 1).firebase_uid = console_user.uid
+            db.get(User, 1).enabled = False
+    firebase.users[console_user.uid] = console_user
+    firebase.get_user_by_email.return_value = console_user
+    data = {"csrf_token": csrf(client), "email": console_user.email}
+    assert client.post("/password-reset", data=data).status_code == 202
+    reset_sender.assert_not_called()
+    token = firebase.token(5, sub=console_user.uid, email=console_user.email)
+    assert login(client, token).status_code == 403
+    with sessions() as db:
+        assert db.query(User).count() == 2
+
+
+@pytest.mark.parametrize(
+    ("disabled", "status"),
+    [(True, 204), (False, 403), ("true", 403), ("missing", 503), (None, 503)],
+)
+def test_console_members_require_admin_only_project(
+    site, firebase, reset_sender, console_user, monkeypatch, disabled, status
+):
+    client, sessions = site
+    firebase.get_user_by_email.return_value = console_user
+    settings = SimpleNamespace(is_testing=False, firebase_project_id="club")
+    monkeypatch.setattr(accounts, "get_settings", lambda: settings)
+    monkeypatch.setattr(accounts, "firebase_app", MagicMock())
+    service = MagicMock()
+    monkeypatch.setattr(accounts, "build", Mock(return_value=service))
+    read = service.__enter__.return_value.projects.return_value.getConfig
+    if disabled is None:
+        read.return_value.execute.side_effect = TimeoutError
+    elif disabled == "missing":
+        read.return_value.execute.return_value = {}
+    else:
+        read.return_value.execute.return_value = {
+            "client": {"permissions": {"disabledUserSignup": disabled}}
+        }
+    data = {"csrf_token": csrf(client), "email": console_user.email}
+    assert client.post("/password-reset", data=data).status_code == 202
+    assert reset_sender.called is (status == 204)
+    assert login(client, firebase.token(5)).status_code == status
+    assert read.call_args.kwargs["name"] == "projects/club/config"
+    assert read.call_count == 2
+    with sessions() as db:
+        assert db.query(User).count() == (3 if status == 204 else 2)
+    assert login(client, firebase.token(1)).status_code == 204
+    assert read.call_count == 2
 
 
 def test_unverified_primary_and_banned_users_denied(site, firebase):

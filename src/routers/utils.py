@@ -83,7 +83,7 @@ def current_member(request: Request, db: Session = Depends(get_db)) -> Principal
         and type(signed_in) is int
     ):
         try:
-            identity = accounts.active_identity(uid, signed_in)
+            identity = accounts.active_identity(uid, signed_in, linked_only=True)
         except HTTPException as exc:
             if exc.status_code == 503:
                 raise

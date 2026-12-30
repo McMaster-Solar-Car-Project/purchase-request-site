@@ -10,6 +10,11 @@ const email = document.querySelector("#email");
 const password = document.querySelector("#password");
 const replacement = document.querySelector("#replacement");
 const status = document.querySelector("#auth-status");
+const submit = form.querySelector('button[type="submit"]');
+const reset = document.querySelector("#reset");
+const submitLabel = submit.textContent;
+const submitProgress = replacement ? "Updating password…" : "Signing in…";
+const resetLabel = reset.textContent;
 const confirmation = document.querySelector("#reset-confirmation");
 const confirmationTitle = confirmation.querySelector("h1");
 const formTitle = document.title;
@@ -18,25 +23,32 @@ const auth = initializeAuth(initializeApp({ projectId: project, apiKey: key }), 
 });
 if (emulator) connectAuthEmulator(auth, emulator, { disableWarnings: true });
 
-function busy(value) {
-    email.disabled = value;
-    form.querySelectorAll("button").forEach(button => { button.disabled = value; });
+function busy(action = null) {
+    const pending = action !== null;
+    email.disabled = pending;
+    password.readOnly = pending;
+    if (replacement) replacement.readOnly = pending;
+    submit.disabled = pending;
+    reset.disabled = pending;
+    submit.textContent = action === submit ? submitProgress : submitLabel;
+    reset.textContent = action === reset ? "Requesting a link…" : resetLabel;
+    if (pending) status.textContent = "";
 }
+
+form.addEventListener("input", () => { status.textContent = ""; });
 
 function failure(error) {
     if (error.code === "auth/too-many-requests") return "Too many attempts. Please wait and try again.";
-    if (error.code === "auth/network-request-failed") return "Connection lost. Please try again.";
+    if (error.code === "auth/network-request-failed" || error instanceof TypeError) return "Connection lost. Please try again.";
     if (error.code === "auth/weak-password" || error.code === "auth/password-does-not-meet-requirements") {
         return "Choose a stronger password and try again.";
     }
-    return "Check your email and password, or request a password reset.";
+    return "Something went wrong. Please try again.";
 }
 
-const reset = document.querySelector("#reset");
 reset.onclick = async () => {
     if (!email.reportValidity()) return;
-    busy(true);
-    status.textContent = "Requesting a link…";
+    busy(reset);
     try {
         if (reset.hasAttribute("data-club-email")) {
             const body = new URLSearchParams({
@@ -54,12 +66,12 @@ reset.onclick = async () => {
             await sendPasswordResetEmail(auth, email.value.trim());
         }
     } catch (error) {
-        if (error.code !== "auth/user-not-found") {
-            status.textContent = error instanceof TypeError ? "Connection lost. Please try again." : failure(error);
+        if (!["auth/user-not-found", "auth/user-disabled"].includes(error.code)) {
+            status.textContent = failure(error);
             return;
         }
     } finally {
-        busy(false);
+        busy();
     }
     status.textContent = "";
     password.value = "";
@@ -80,14 +92,16 @@ confirmation.querySelector("button").onclick = () => {
 
 form.onsubmit = async event => {
     event.preventDefault();
-    busy(true);
-    status.textContent = replacement ? "Updating password…" : "Signing in…";
+    busy(submit);
+    let retryPassword = false;
+    let redirecting = false;
     try {
         const { user } = await signInWithEmailAndPassword(auth, email.value.trim(), password.value);
         if (replacement) {
             await updatePassword(user, replacement.value);
             await fetch("/logout", { method: "POST", body: new FormData(form) });
             location.replace("/login");
+            redirecting = true;
             return;
         }
         const response = await fetch("/login", {
@@ -97,6 +111,7 @@ form.onsubmit = async event => {
         });
         if (response.status === 204) {
             location.replace("/home");
+            redirecting = true;
             return;
         }
         const result = await response.json().catch(() => ({}));
@@ -112,12 +127,26 @@ form.onsubmit = async event => {
             status.textContent = "Sign-in unavailable. Please try again.";
         }
     } catch (error) {
-        status.textContent = failure(error);
+        if (error.code === "auth/user-disabled") {
+            status.textContent = "Sign-in is disabled. Contact the club for help.";
+        } else if ([
+            "auth/invalid-credential",
+            "auth/invalid-login-credentials",
+            "auth/wrong-password",
+            "auth/user-not-found",
+            "auth/invalid-email",
+        ].includes(error.code)) {
+            status.textContent = replacement ? "Incorrect current password." : "Incorrect email or password.";
+            retryPassword = true;
+        } else {
+            status.textContent = failure(error);
+        }
     } finally {
         password.value = "";
         if (replacement) replacement.value = "";
         await signOut(auth);
-        busy(false);
+        if (!redirecting) busy();
+        if (retryPassword) password.focus();
     }
 };
-busy(false);
+busy();

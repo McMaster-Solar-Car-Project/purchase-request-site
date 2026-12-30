@@ -1,15 +1,14 @@
 {% extends "base.html" %}
-{% from "_components.html" import notice, profile_warning %}
+{% from "_components.html" import notice %}
 
 {% block body %}
 <main class="app-shell main-menu-shell">
     <header class="main-menu-header">
         <div class="main-menu-heading">
-            <p class="eyebrow">Purchase Request</p>
-            <h1>Purchase Request Home</h1>
+            <h1>Purchase requests</h1>
             <div class="main-menu-user">
-                {% if user.name %}<span>{{ user.name }}</span>{% endif %}
-                <span class="requester-email">{{ user.email or login_email }}</span>
+                {% if profile_is_complete %}<span>{{ user.name }}</span>{% endif %}
+                <span class="requester-email">Signed in as {{ login_email }}</span>
             </div>
         </div>
 
@@ -19,29 +18,30 @@
         </div>
     </header>
 
-    {% if profile_updated and profile_is_complete %}{{ notice("Your profile has been updated successfully.", "success") }}{% endif %}
-
-    {% if not profile_is_complete %}{{ profile_warning() }}{% endif %}
+    {% if profile_updated and profile_is_complete %}{{ notice("Profile saved.", "success") }}{% endif %}
 
     <nav class="main-menu-actions" aria-label="Main navigation">
-        <a href="/dashboard" class="app-card main-menu-action main-menu-action--primary">
-            <span class="main-menu-action__label">Requests</span>
-            <span class="main-menu-action__title">Dashboard</span>
-            <span class="main-menu-action__copy">Create and submit purchase requests.</span>
+        {% if profile_is_complete %}
+        <a href="/dashboard" class="main-menu-action main-menu-action--primary">
+            <span class="main-menu-action__title">Current draft</span>
+            <span class="main-menu-action__copy">Add receipts, review your total and submit a claim.</span>
         </a>
-
-        <a href="/submissions" class="app-card main-menu-action">
-            <span class="main-menu-action__label">Records</span>
+        {% else %}
+        <a href="/edit-profile" class="main-menu-action main-menu-action--primary">
+            <span class="main-menu-action__title">Complete profile</span>
+            <span class="main-menu-action__copy">Your profile is incomplete. Add your contact details, signature and void cheque to start a claim.</span>
+        </a>
+        {% endif %}
+        <a href="/submissions" class="main-menu-action">
             <span class="main-menu-action__title">Claim history</span>
-            <span class="main-menu-action__copy">Check delivery and download your reports.</span>
+            <span class="main-menu-action__copy">Check delivery to Finance and download reports.</span>
         </a>
-
-        <a href="/edit-profile" class="app-card main-menu-action main-menu-action--profile">
-            <span class="main-menu-action__label">Profile</span>
-            <span class="main-menu-action__title">Edit Information</span>
-            <span class="main-menu-action__copy">Update reimbursement, address, signature, and banking details.</span>
+        {% if profile_is_complete %}
+        <a href="/edit-profile" class="main-menu-action">
+            <span class="main-menu-action__title">Edit profile</span>
+            <span class="main-menu-action__copy">Update your contact details, signature or void cheque.</span>
         </a>
-
+        {% endif %}
     </nav>
 </main>
 {% endblock %}

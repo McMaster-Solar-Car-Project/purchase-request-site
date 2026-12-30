@@ -4,11 +4,7 @@
 {% block body %}
 <main class="app-shell narrow-shell">
     <header class="page-header">
-        <div>
-            <p class="eyebrow">Requester Profile</p>
-            <h1>Edit Your Information</h1>
-            <p class="subtitle">Keep reimbursement, address, signature, and banking details ready before submitting.</p>
-        </div>
+        <h1>Edit profile</h1>
         <div class="action-bar">
             <a href="/home" id="back-link" class="button button--secondary">Home</a>
         </div>
@@ -17,11 +13,11 @@
     {{ notice(upload_error, "error") }}
     <form method="post" enctype="multipart/form-data" class="app-card form-card">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <p>These addresses are for Finance. To change your sign-in or recovery address, open Account settings from Home.</p>
+        <p>Finance uses these details for reimbursement. Changes here won’t affect your sign-in email or password resets.</p>
         <div class="form-grid">
             <div class="field">
-                <label for="name" class="field-label">Full Name <span class="required-mark">*</span></label>
-                <input type="text" id="name" name="name" value="{{ user.name }}" required class="field-control">
+                <label for="name" class="field-label">Full name <span class="required-mark">*</span></label>
+                <input type="text" id="name" name="name" value="{{ user.name }}" maxlength="100" autocomplete="name" required class="field-control">
             </div>
 
             <div class="field">
@@ -49,18 +45,18 @@
 
             <div class="field field--full">
                 <label for="address" class="field-label">Address <span class="required-mark">*</span></label>
-                <textarea id="address" name="address" rows="1" placeholder="123 Main St, Hamilton, ON A1A 1A1, Canada" required class="field-control text-area">{{ user.address }}</textarea>
-                <small class="field-help">Include street #, street name, city, province, postal code, and country.</small>
+                <textarea id="address" name="address" rows="2" maxlength="500" aria-describedby="address-help" required class="field-control text-area">{{ user.address }}</textarea>
+                <small class="field-help" id="address-help">Include street number and name, city, province, postal code and country.</small>
             </div>
         </div>
 
         <section class="document-grid" aria-label="Profile documents">
             <div class="document-panel">
-                <label for="signature" class="field-label">Digital Signature <span class="required-mark">*</span></label>
+                <label for="signature" class="field-label">Digital signature{% if not signature_data_url %} <span class="required-mark">*</span>{% endif %}</label>
                 <div class="profile-upload-zone">
-                    <input type="file" id="signature" name="signature" accept=".png,.jpg,.jpeg" data-filename-id="signature-name" class="file-input-overlay"
+                    <input type="file" id="signature" name="signature" accept=".png,.jpg,.jpeg" {% if not signature_data_url %}required{% endif %} data-filename-id="signature-name" class="file-input-overlay"
                            data-max-bytes="{{ max_signature_bytes }}" data-limit="{{ signature_limit }}" aria-describedby="signature-help signature-name">
-                    <span>Upload signature image</span>
+                    <span>{{ "Replace" if signature_data_url else "Upload" }} signature</span>
                     <small id="signature-help">PNG, JPG, or JPEG. Up to {{ signature_limit }}.</small>
                 </div>
                 <div id="signature-name" class="file-name" aria-live="polite"></div>
@@ -68,30 +64,26 @@
                 <div class="document-preview">
                     <img src="{{ signature_data_url }}" alt="Current signature">
                 </div>
-                {% else %}
-                <p class="muted-copy">No signature uploaded yet.</p>
                 {% endif %}
             </div>
 
             <div class="document-panel">
-                <label for="void_cheque" class="field-label">Void Cheque <span class="required-mark">*</span></label>
+                <label for="void_cheque" class="field-label">Void cheque{% if not has_void_cheque %} <span class="required-mark">*</span>{% endif %}</label>
                 <div class="profile-upload-zone">
                     <input type="file" id="void_cheque" name="void_cheque" accept=".pdf,application/pdf" {% if not has_void_cheque %}required{% endif %} data-filename-id="void-cheque-name" class="file-input-overlay"
                            data-max-bytes="{{ max_cheque_bytes }}" data-limit="{{ cheque_limit }}" aria-describedby="cheque-help void-cheque-name">
-                    <span>Upload void cheque</span>
+                    <span>{{ "Replace" if has_void_cheque else "Upload" }} void cheque</span>
                     <small id="cheque-help">PDF. Up to {{ cheque_limit }}.</small>
                 </div>
                 <div id="void-cheque-name" class="file-name" aria-live="polite"></div>
                 {% if has_void_cheque %}
-                <p class="muted-copy">A void cheque is on file. Leave this blank to keep it.</p>
-                {% else %}
-                <p class="muted-copy">No void cheque uploaded yet.</p>
+                <p class="muted-copy">A void cheque is on file.</p>
                 {% endif %}
             </div>
         </section>
 
         <div class="form-actions">
-            <button type="submit" class="button button--primary button--full">Update Information</button>
+            <button type="submit" class="button button--primary button--full">Save profile</button>
         </div>
     </form>
 </main>
