@@ -67,6 +67,7 @@ class FakeClerk:
         number = int(user_id.split("_")[1])
         return SimpleNamespace(
             id=user_id,
+            external_id=None,
             banned=False,
             locked=False,
             primary_email_address_id="primary",

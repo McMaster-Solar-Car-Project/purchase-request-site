@@ -49,6 +49,10 @@ class User(Base):
     personal_email: Mapped[str] = mapped_column(String(255), nullable=False)
     address: Mapped[str] = mapped_column(Text, nullable=False)
     team: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Retained from the original member directory. Roles do not grant access.
+    role: Mapped[str] = mapped_column(Text, server_default="member")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     clerk_user_id: Mapped[str | None] = mapped_column(String(255), unique=True)
     login_email: Mapped[str | None] = mapped_column(String(255))
     enabled: Mapped[bool] = mapped_column(

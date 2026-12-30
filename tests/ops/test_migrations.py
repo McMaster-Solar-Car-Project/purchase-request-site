@@ -77,7 +77,7 @@ def assert_current(db):
     with db.connect() as conn:
         assert conn.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalars().all() == ["0005_clerk"]
+        ).scalars().all() == ["0006_member_ids"]
     command.check(CONFIG)
 
 
@@ -105,10 +105,42 @@ def test_verified_adoption_and_repeat(legacy):
     assert rows(legacy) == before
 
 
+def test_deployed_directory_and_lagging_sequence(legacy):
+    from sqlalchemy.orm import Session
+
+    from src.services.accounts import Identity, authorize
+
+    with legacy.begin() as conn:
+        conn.exec_driver_sql("""
+            ALTER TABLE users ADD role text NOT NULL DEFAULT 'member',
+                ADD created_at timestamptz, ADD updated_at timestamptz
+        """)
+        conn.exec_driver_sql("UPDATE users SET role='lead', created_at=now()")
+        conn.exec_driver_sql("ALTER SEQUENCE users_id_seq RESTART WITH 1")
+    before = rows(legacy)[:2]
+    command.upgrade(CONFIG, "head")
+    command.upgrade(CONFIG, "head")
+    assert_current(legacy)
+    assert rows(legacy)[:2] == before
+    with Session(legacy) as db:
+        assert authorize(
+            db, Identity("user_old", "sess_a", "new@example.org", 427)
+        ) == (427, 2)
+        old = db.get_one(User, 427)
+        assert old.role == "lead" and old.created_at and old.updated_at is None
+        assert authorize(
+            db, Identity("user_new", "sess_b", "other@example.org", "new")
+        ) == (428, 1)
+        assert db.get_one(User, 428).role == "member"
+    assert rows(legacy)[1] == before[1]
+
+
 @pytest.mark.parametrize(
     "drift",
     [
         "ALTER TABLE users ADD COLUMN extra integer",
+        "ALTER TABLE users ADD role text NOT NULL DEFAULT 'member'",
+        "ALTER TABLE users ADD role text NOT NULL DEFAULT 'admin', ADD created_at timestamptz, ADD updated_at timestamptz",
         "ALTER TABLE users ALTER COLUMN email TYPE varchar(256)",
         "ALTER TABLE users ALTER COLUMN name DROP NOT NULL",
         "ALTER TABLE users ALTER COLUMN id DROP DEFAULT",

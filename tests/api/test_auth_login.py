@@ -144,6 +144,12 @@ def test_returning_member_binding_preserves_documents_and_cannot_move(site, cler
     user = clerk.user("user_3")
     user.private_metadata = {"purchase_member": 1}
     clerk.users.get = Mock(return_value=user)
+    user.external_id = "purchase:2"
+    assert login(client, clerk.token(3)).status_code == 403
+    user.external_id = "purchase:1"
+    user.email_addresses[0].verification.status = "unverified"
+    assert login(client, clerk.token(3)).status_code == 401
+    user.email_addresses[0].verification.status = "verified"
     assert login(client, clerk.token(3)).status_code == 204
     assert client.get("/api/drafts/current").json()["owner"] == 1
     fields = {

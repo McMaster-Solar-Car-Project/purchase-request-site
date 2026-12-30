@@ -72,7 +72,13 @@ Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, fi
 
 **Important**: Run the application only with Docker. Do not run it with `uvicorn` directly.
 
-Run migrations before starting the app.
+For the original member database only, pause edits and enable email codes in invite-only Clerk
+**before upgrading**. Run `uv run python -m ops.import_members --export` and verify each
+`login_email` in `.clerk/members.json` against club records. With production settings, run
+`uv run python -m ops.import_members --apply INSTANCE_ID` using the Clerk production instance ID.
+Repeat to resume. Delete the private roster after verification.
+
+Run migrations before starting the app. Use a direct Neon connection for migrations.
 
 ```bash
 docker compose --env-file .env build app
@@ -82,9 +88,7 @@ docker compose --env-file .env up --build
 
 Open `http://localhost:8000`. The worker can write to Google. Use the offline tests below for isolated development.
 
-Invite a new member with `docker compose exec app python -m src.accounts invite-new EMAIL`.
-For a returning member, verify their identity and existing member ID before setting
-`{"purchase_member": 42}` in their Clerk private metadata. Replace `42` with that ID.
+Invite new members with `docker compose exec app python -m src.accounts invite-new EMAIL`.
 
 ## Making Changes
 

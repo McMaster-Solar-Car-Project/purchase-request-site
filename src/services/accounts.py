@@ -108,6 +108,14 @@ def authenticate(request: Request) -> Identity:
     approval = (user.private_metadata or {}).get("purchase_member")
     if approval is None and user.public_metadata.get("purchase_member") == "new":
         approval = "new"
+    # Imported identities carry the original ID twice. A later edit to one
+    # field must not redirect the first login to a different member.
+    if (
+        user.external_id
+        and user.external_id.startswith("purchase:")
+        and user.external_id != f"purchase:{approval}"
+    ):
+        raise HTTPException(403)
     for address in user.email_addresses:
         if (
             address.id == user.primary_email_address_id

@@ -101,6 +101,15 @@ def upgrade() -> None:
     # back before Alembic records the revision or runs a later migration.
     savepoint = connection.begin_nested()
     _create_tables(temporary=True)
+    # The deployed database has three extra user columns.
+    # Compare the complete variant, including defaults, before accepting it.
+    if any(row[:3] == ("users", "column", "role") for row in actual):
+        connection.exec_driver_sql("""
+            ALTER TABLE pg_temp.users
+                ADD role text NOT NULL DEFAULT 'member',
+                ADD created_at timestamptz,
+                ADD updated_at timestamptz
+        """)
     expected = _definitions(
         connection, connection.scalar(sa.text("SELECT pg_my_temp_schema()"))
     )
