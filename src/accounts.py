@@ -1,8 +1,10 @@
 """Invite a new member, find an existing ID or manage local access."""
 
 import argparse
+from hashlib import sha256
 
 from fastapi import HTTPException
+from firebase_admin import auth
 from sqlalchemy import func, or_, select, update
 
 from src.core.identity import normalize_email
@@ -15,6 +17,44 @@ def address_match(address: str):
         func.lower(User.login_email) == address,
         func.lower(func.trim(User.email)) == address,
     )
+
+
+def invite_new(address: str) -> None:
+    # Reserve a stable UID so an interrupted create can be resumed. Never
+    # grant access to a pre-existing identity found by email alone.
+    uid = "invite:" + sha256(address.encode()).hexdigest()
+    with SessionLocal() as db:
+        match = db.scalar(
+            select(User.id).where(or_(address_match(address), User.firebase_uid == uid))
+        )
+        if match is not None:
+            raise SystemExit(
+                "Possible existing member. Use lookup and verify ownership first."
+            )
+    with provider() as api:
+        try:
+            user = api.get_user(uid)
+        except auth.UserNotFoundError:
+            user = api.create_user(uid=uid, email=address, email_verified=False)
+        if (
+            user.uid != uid
+            or user.disabled
+            or normalize_email(user.email or "") != address
+            or user.email_verified
+            or user.custom_claims
+            or any(p.provider_id != "password" for p in user.provider_data)
+        ):
+            raise SystemExit("Existing Firebase identity. Check its approval first.")
+        grant = {"purchase_member": "new"}
+        api.set_custom_user_claims(uid, grant)
+        current = api.get_user(uid)
+        if (
+            current.uid != uid
+            or current.disabled
+            or normalize_email(current.email or "") != address
+            or current.custom_claims != grant
+        ):
+            raise SystemExit("Approval unconfirmed. Check the Firebase identity.")
 
 
 def main() -> None:
@@ -36,19 +76,11 @@ def main() -> None:
         address = normalize_email(args.email)
         if not address:
             raise SystemExit("Provide a valid personal email address.")
-        with SessionLocal() as db:
-            match = db.scalar(select(User.id).where(address_match(address)))
-            if match is not None:
-                raise SystemExit(
-                    "Possible existing member. Use lookup and verify ownership first."
-                )
         try:
-            with provider() as api:
-                user = api.create_user(email=address, email_verified=False)
-                api.set_custom_user_claims(user.uid, {"purchase_member": "new"})
+            invite_new(address)
         except HTTPException:
             raise SystemExit(
-                "Approval unconfirmed. Check Firebase before retrying."
+                "Approval unconfirmed. Check Firebase and retry with the same email."
             ) from None
         print("Account approved. Use Set or reset password on the sign-in page.")
         return

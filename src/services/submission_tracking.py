@@ -28,7 +28,8 @@ def purchase_report(db: Session, reference: str) -> Document | None:
     ).one_or_none()
 
 
-def verified_report(doc: Document | None) -> bytes | None:
+def report_path(doc: Document | None) -> Path | None:
+    """Check availability for links without reading the workbook."""
     if (
         not doc
         or doc.kind != "purchase"
@@ -41,11 +42,21 @@ def verified_report(doc: Document | None) -> bytes | None:
     path = folder / doc.filename
     try:
         if (
-            path.resolve().parent != folder
+            path.resolve() != path
             or not path.is_file()
             or path.stat().st_size != doc.size
         ):
             return None
+        return path
+    except (OSError, RuntimeError):
+        return None
+
+
+def verified_report(doc: Document | None) -> bytes | None:
+    path = report_path(doc)
+    if not doc or not path:
+        return None
+    try:
         content = path.read_bytes()
         return content if sha256(content).hexdigest() == doc.sha256 else None
     except OSError:

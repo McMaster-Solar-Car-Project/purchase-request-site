@@ -67,6 +67,8 @@ Set `PUBLIC_ORIGIN` to the browser origin, including the port.
 
 Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, filter by
 `account_email:"member@example.com"` to see when that account logged in or successfully submitted a purchase request.
+The worker logs retries and `Delivery needs review` with a reference, attempt number
+and error class. With a DSN configured, these also appear in Sentry Logs.
 
 ### 4. Run the Application
 
@@ -137,6 +139,8 @@ matching administrator grant can claim the original member ID.
 Use `docker compose exec app python -m src.accounts invite-new EMAIL` for new members
 or `disable ID` and `enable ID` for linked accounts. Members use **Set or reset
 password** on their first visit. Signing out ends all site sessions for the member.
+If an invitation stops before approval, rerun `invite-new` with the same email.
+The command resumes only an unverified invitation it can identify by its reserved UID.
 
 ## Making Changes
 

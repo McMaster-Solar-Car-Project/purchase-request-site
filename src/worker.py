@@ -24,10 +24,13 @@ def healthy() -> bool:
 
 
 def run(remote: "Remote") -> None:
+    from src.core.logging_utils import configure_logging, configure_sentry
     from src.core.settings import get_settings
     from src.db.schema import check_database
     from src.services.delivery import claim, deliver
 
+    configure_logging()
+    configure_sentry(get_settings().sentry_dsn)
     stop = Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     check_database()
@@ -44,6 +47,10 @@ def run(remote: "Remote") -> None:
             HEARTBEAT.unlink(missing_ok=True)
             logging.error("Worker iteration failed (%s)", type(exc).__name__)
             stop.wait(5)
+    if get_settings().sentry_dsn:
+        import sentry_sdk
+
+        sentry_sdk.get_client().close()
 
 
 if __name__ == "__main__":

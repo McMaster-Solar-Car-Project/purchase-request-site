@@ -304,7 +304,7 @@ def _close_review(
     ):
         raise SubmissionConflictError
     draft = db.get(ClaimDraft, (owner, key), with_for_update=True)
-    if draft is None and token is None:
+    if draft is None and token is None and get_settings().is_testing:
         return
     if (
         not draft
@@ -327,6 +327,8 @@ def accept_submission(
     """Validate a reviewed dashboard payload and return its durable receipt."""
     key_text = str(UUID(str(key)))
     settings = get_settings()
+    if not review_token and not settings.is_testing:
+        raise SubmissionConflictError
     with SessionLocal() as db:
         existing = accepted_batch(db, user_id, key_text)
         if not existing and (

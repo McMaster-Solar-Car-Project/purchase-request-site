@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.core.assets import STATIC_ASSET_PREFIX
-from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM
+from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
 from src.db.schema import User, get_db
 from src.services import accounts
 
@@ -44,7 +44,7 @@ async def require_csrf(request: Request):
         return
     # Parse multipart only once. Allow the draft ID, owner and CSRF field even
     # when every item, invoice and proof-of-payment slot is filled.
-    batch = request.url.path == "/submit-all-requests"
+    batch = get_settings().is_testing and request.url.path == "/submit-all-requests"
     async with request.form(
         max_files=MAX_FORMS * 2 if batch else 2,
         max_fields=MAX_FORMS * (MAX_ITEMS_PER_FORM * 5 + 10) + 3 if batch else 20,

@@ -13,7 +13,11 @@ from src.db.models import Document, Reimbursement
 from src.db.schema import get_db
 from src.models.drafts import money
 from src.routers.utils import Principal, current_member, templates
-from src.services.submission_tracking import purchase_report, verified_report
+from src.services.submission_tracking import (
+    purchase_report,
+    report_path,
+    verified_report,
+)
 
 router = APIRouter(tags=["download"])
 
@@ -82,7 +86,7 @@ def history(
             "date": business_time(stored_utc(batch.accepted_at)).strftime("%b %d, %Y"),
             "total": money(batch.total_cad),
             "status": batch.status,
-            "available": bool(verified_report(doc)),
+            "available": report_path(doc) is not None,
             "pending": doc is None and batch.status in ("received", "delivering"),
         }
         for batch, doc in rows[:20]

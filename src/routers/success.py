@@ -14,7 +14,7 @@ from src.routers.utils import Principal, current_member, templates
 from src.services.submission_tracking import (
     accepted_batch,
     purchase_report,
-    verified_report,
+    report_path,
 )
 
 router = APIRouter(tags=["success"])
@@ -37,7 +37,7 @@ def success_page(
         request=request,
         name="success.html",
         context={
-            "report": doc.filename if doc and verified_report(doc) else None,
+            "report": doc.filename if doc and report_path(doc) else None,
             "pending": doc is None and receipt.status in ("received", "delivering"),
             "current_time": business_time(stored_utc(receipt.accepted_at)),
             "receipt": receipt,

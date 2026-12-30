@@ -240,24 +240,88 @@ def test_disable_preserves_profile_and_blocks_fresh_login(site, firebase, monkey
     assert login(client, firebase.token()).status_code == 204
 
 
-def test_invite_new_scoped_to_blank_profiles(site, firebase, monkeypatch, capsys):
+@pytest.fixture
+def invite(site, firebase, monkeypatch):
     _, sessions = site
     monkeypatch.setattr(operator, "SessionLocal", sessions)
-    firebase.create_user = Mock(return_value=SimpleNamespace(uid="new-uid"))
-    firebase.set_custom_user_claims = Mock()
+
+    def create(uid, email, email_verified):
+        assert uid not in firebase.users
+        user = SimpleNamespace(
+            uid=uid,
+            email=email,
+            email_verified=email_verified,
+            disabled=False,
+            provider_data=[],
+            custom_claims={},
+        )
+        firebase.users[uid] = user
+        return user
+
+    def approve(uid, grant):
+        firebase.users[uid].custom_claims = grant
+
+    firebase.create_user = Mock(side_effect=create)
+    firebase.set_custom_user_claims = Mock(side_effect=approve)
+    monkeypatch.setattr("sys.argv", ["accounts", "invite-new", "New@example.org"])
+    return firebase
+
+
+def test_invite_new_scoped_to_blank_profiles(invite, monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["accounts", "invite-new", "USER1@example.com"])
     with pytest.raises(SystemExit, match="existing member"):
         operator.main()
-    assert not firebase.create_user.called
+    assert not invite.create_user.called
     monkeypatch.setattr("sys.argv", ["accounts", "invite-new", "New@example.org"])
     operator.main()
-    firebase.create_user.assert_called_once_with(
-        email="new@example.org", email_verified=False
+    uid = invite.create_user.call_args.kwargs["uid"]
+    assert uid.startswith("invite:")
+    invite.create_user.assert_called_once_with(
+        uid=uid, email="new@example.org", email_verified=False
     )
-    firebase.set_custom_user_claims.assert_called_once_with(
-        "new-uid", {"purchase_member": "new"}
+    with pytest.raises(SystemExit, match="Existing Firebase identity"):
+        operator.main()
+    invite.set_custom_user_claims.assert_called_once_with(
+        uid, {"purchase_member": "new"}
     )
-    assert "new-uid" not in capsys.readouterr().out
+    assert uid not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "conflict", [None, "disabled", "email", "approved", "verified", "provider"]
+)
+def test_resume_only_original_pending_invitation(invite, conflict):
+    approve = invite.set_custom_user_claims.side_effect
+    invite.set_custom_user_claims.side_effect = exceptions.UnavailableError("offline")
+    with pytest.raises(SystemExit, match="unconfirmed"):
+        operator.main()
+    uid = invite.create_user.call_args.kwargs["uid"]
+    user = invite.get_user(uid)
+    invite.set_custom_user_claims = Mock(side_effect=approve)
+    if conflict is None:
+        operator.main()
+        assert user.custom_claims == {"purchase_member": "new"}
+        assert invite.create_user.call_count == 1
+        return
+    if conflict == "disabled":
+        user.disabled = True
+    elif conflict == "email":
+        user.email = "someone@example.org"
+    elif conflict == "approved":
+        user.custom_claims = {"purchase_member": 7}
+    elif conflict == "verified":
+        user.email_verified = True
+    else:
+        user.provider_data = [SimpleNamespace(provider_id="google.com")]
+    with pytest.raises(SystemExit, match="Existing Firebase identity"):
+        operator.main()
+    invite.set_custom_user_claims.assert_not_called()
+
+
+def test_invite_requires_approval_readback(invite):
+    invite.set_custom_user_claims = Mock()
+    with pytest.raises(SystemExit, match="unconfirmed"):
+        operator.main()
 
 
 def test_provider_outage_fails_closed_and_allows_retry(site, firebase, caplog):

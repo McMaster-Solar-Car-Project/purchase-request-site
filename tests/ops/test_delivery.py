@@ -170,12 +170,12 @@ def test_partial_delivery_recovers_exact_write(queue, lost):
     assert len(remote.writes) == len(remote.ids) == 7
 
 
-def test_backoff_is_bounded(queue):
-    submit(uuid4())
+def test_backoff_is_bounded(queue, caplog):
+    receipt = submit(uuid4())
 
     class Offline(Fake):
         def lookup(self, target):
-            raise OSError
+            raise OSError("private response body")
 
     remote = Offline()
     for _ in range(delivery.MAX_ATTEMPTS):
@@ -185,6 +185,26 @@ def test_backoff_is_bounded(queue):
     assert not remote.writes and delivery.claim() is None
     with queue() as db:
         assert db.query(Reimbursement).one().status == "needs_review"
+    assert caplog.text.count("Delivery retry scheduled") == delivery.MAX_ATTEMPTS - 1
+    assert caplog.text.count("Delivery needs review") == 1
+    assert (
+        f"reference={receipt.reference} attempt={delivery.MAX_ATTEMPTS} error=OSError"
+        in caplog.text
+    )
+    assert "private response body" not in caplog.text
+
+
+def test_expired_final_lease_reports_review_once(queue, caplog):
+    receipt = submit(uuid4())
+    with queue.begin() as db:
+        job = db.query(Reimbursement).one()
+        job.attempts = delivery.MAX_ATTEMPTS
+        job.status = "delivering"
+    expire(queue)
+    assert delivery.claim() is None
+    assert delivery.claim() is None
+    assert caplog.text.count("Delivery needs review") == 1
+    assert receipt.reference in caplog.text and "LeaseExpired" in caplog.text
 
 
 def test_database_failure_before_commit_does_not_publish(queue, tmp_path, monkeypatch):

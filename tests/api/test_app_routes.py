@@ -27,6 +27,7 @@ def test_production_requires_https_and_secure_cookie(
         "get_settings",
         lambda: SimpleNamespace(
             is_production=True,
+            is_testing=False,
             session_secret="stable-session-secret",
         ),
     )

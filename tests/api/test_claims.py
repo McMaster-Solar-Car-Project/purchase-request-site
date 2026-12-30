@@ -4,15 +4,34 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
+from starlette.datastructures import FormData
 
 from src.core.settings import get_settings
 from src.db.models import ClaimDraft, Document, DraftSubmission, Reimbursement, User
+from src.main import create_app
 from src.services import draft_files
-from src.services.submission_workflow import batch_folder
+from src.services.submission_workflow import (
+    SubmissionConflictError,
+    accept_submission,
+    batch_folder,
+)
 
 BASE = "/api/drafts"
 CURRENT = BASE + "/current"
 FILE = b"%PDF-synthetic"
+
+
+def test_production_requires_review_even_for_fresh_keys(monkeypatch):
+    monkeypatch.setattr(get_settings(), "environment", "production")
+    client = TestClient(create_app(), base_url="https://localhost")
+    try:
+        assert client.post("/submit-all-requests").status_code == 404
+        assert client.post(f"/api/drafts/{uuid4()}/submit").status_code == 403
+        with pytest.raises(SubmissionConflictError):
+            accept_submission(1, uuid4(), FormData())
+    finally:
+        client.close()
 
 
 def uid():
@@ -147,7 +166,9 @@ def test_owner_isolation_on_every_draft_path(site, signed_in_client):
     assert client.get(CURRENT).json()["revision"] == 2
 
 
-def test_review_rechecks_revision_profile_and_immutable_files(site, signed_in_client):
+def test_review_rechecks_revision_profile_and_immutable_files(
+    site, signed_in_client, monkeypatch
+):
     client, sessions = site
     key, path = create(client)
     state = upload(client, path).json()
@@ -201,10 +222,18 @@ def test_review_rechecks_revision_profile_and_immutable_files(site, signed_in_cl
         claim = db.query(Reimbursement).one()
         claim.accepted_at = datetime(2025, 2, 1, 3, 0, tzinfo=UTC)
         assert db.query(ClaimDraft).one().state == "submitted"
-    history = client.get("/submissions").text
+    path = next(folder.glob("*PurchaseRequest*.xlsx"))
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            type(path), "read_bytes", lambda *_: pytest.fail("unexpected read")
+        )
+        history = client.get("/submissions").text
+        assert report in history
     assert "Jan 31, 2025" in history and "$230.01 CAD" in history
     assert "void_cheque" not in history and "paid" not in history.lower()
-    next(folder.glob("*PurchaseRequest*.xlsx")).write_bytes(b"corrupt")
+    path.write_bytes(b"x" * path.stat().st_size)
+    assert client.get(report).status_code == 503
+    path.write_bytes(b"corrupt")
     assert "Report unavailable" in client.get("/submissions").text
     assert client.get(report).status_code == 503
     with sessions.begin() as db:

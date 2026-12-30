@@ -1,6 +1,4 @@
-"""
-Dashboard router for the /dashboard and /submit-all-requests endpoints.
-"""
+"""Member dashboard and the multipart adapter for isolated pipeline tests."""
 
 import logging
 from uuid import UUID
@@ -70,7 +68,6 @@ def dashboard(
     )
 
 
-@router.post("/submit-all-requests")
 async def submit_all_requests(
     request: Request,
     db: Session = Depends(get_db),

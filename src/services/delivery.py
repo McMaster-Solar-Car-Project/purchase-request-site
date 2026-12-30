@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.core.business_time import business_time, stored_utc
+from src.core.logging_utils import log_delivery_failure
 from src.core.settings import get_settings
 from src.db.models import DeliveryStep, Document, Reimbursement
 from src.db.schema import SessionLocal
@@ -58,17 +59,19 @@ def claim() -> Claim | None:
         )
         if job is None:
             return None
-        if job.attempts >= MAX_ATTEMPTS:
-            job.status = "needs_review"
-            job.lease = None
-            job.last_error = "Lease expired on final attempt"
-            return None
-        job.status = "delivering"
-        job.attempts += 1
-        token = str(uuid4())
-        job.lease = token
-        job.available_at = now + LEASE_TIME
-        return Claim(job.reference, token)
+        if job.attempts < MAX_ATTEMPTS:
+            job.status = "delivering"
+            job.attempts += 1
+            token = str(uuid4())
+            job.lease = token
+            job.available_at = now + LEASE_TIME
+            return Claim(job.reference, token)
+        job.status = "needs_review"
+        job.lease = None
+        job.last_error = "Lease expired on final attempt"
+        reference, attempts = job.reference, job.attempts
+    log_delivery_failure(reference, attempts, "LeaseExpired", review=True)
+    return None
 
 
 def _owned(db: Session, work: Claim) -> Reimbursement:
@@ -85,18 +88,25 @@ def _owned(db: Session, work: Claim) -> Reimbursement:
     return job
 
 
-def _finish(work: Claim, error: str | None = None, *, review: bool = False) -> None:
+def _finish(work: Claim, error: Exception | None = None) -> None:
     with SessionLocal.begin() as db:
         job = _owned(db, work)
-        job.last_error = error
         job.lease = None
         if error is None:
+            job.last_error = None
             job.status = "delivered"
-        elif review or job.attempts >= MAX_ATTEMPTS:
+            return
+        attempts = job.attempts
+        reason = type(error).__name__
+        job.last_error = str(error) if isinstance(error, ReviewError) else reason
+        review = isinstance(error, ReviewError) or attempts >= MAX_ATTEMPTS
+        if review:
             job.status = "needs_review"
         else:
             job.status = "received"
             job.available_at = _now(db) + timedelta(seconds=5 * 2 ** (job.attempts - 1))
+    # Report only committed transitions. Never export exception bodies or payloads.
+    log_delivery_failure(work.reference, attempts, reason, review=review)
 
 
 @dataclass
@@ -234,13 +244,10 @@ def deliver(
     try:
         try:
             _execute(work, remote, heartbeat)
-        except ReviewError as exc:
-            _finish(work, str(exc), review=True)
         except LostLeaseError:
             raise
         except Exception as exc:
-            # No exception bodies, credentials, sheet values or upload bytes in logs.
-            _finish(work, type(exc).__name__)
+            _finish(work, exc)
         else:
             _finish(work)
     except LostLeaseError:
