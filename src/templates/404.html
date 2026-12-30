@@ -1,17 +1,14 @@
 {% extends "base.html" %}
 
-{% block title %}404 - Page Not Found{% endblock %}
+{% block title %}Page not found | Purchase requests{% endblock %}
 {% block body_class %}app-page status-page{% endblock %}
 
 {% block body %}
 <main class="app-shell status-shell">
     <section class="app-card status-card">
-        <p class="eyebrow">404</p>
-        <h1>Page Not Found</h1>
-        <p class="subtitle">The page you are looking for does not exist or the URL might be incorrect.</p>
-        <footer class="card-footer">
-            <p><strong>Need help?</strong> Please contact Raj on Teams.</p>
-        </footer>
+        <h1>Page not found</h1>
+        <p class="subtitle">Check the link or return home to find your draft and previous claims.</p>
+        <a class="button button--primary" href="/home">Back to home</a>
     </section>
 </main>
 {% endblock %}

@@ -1,16 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Claim history{% endblock %}
+{% from "_components.html" import delivery %}
+{% block title %}Claim history | Purchase requests{% endblock %}
 {% block body %}
 <main class="app-shell claims">
     <header class="page-header">
-        <div><p class="eyebrow">Reimbursements</p><h1>Claim history</h1></div>
+        <h1>Claim history</h1>
         <nav class="action-bar" aria-label="Account">
             <a class="button button--primary" href="/dashboard">Current draft</a>
             <a class="button button--secondary" href="/home">Home</a>
             {% include "_logout.html" %}
         </nav>
     </header>
-    <p class="history-note">Delivery shows whether Finance received your files. Finance handles approvals and payments separately. Dates use Toronto time.</p>
+    {% if records %}
+    <p class="history-note">Delivery tracks your files. Finance handles approvals and payments separately. Dates use Toronto time.</p>
+    {% endif %}
     <div class="history-table">
         {% for entry in records %}
         <article class="history-row">
@@ -19,23 +22,24 @@
                 <p class="reference">Reference <span>{{ entry.reference }}</span></p>
             </div>
             <strong class="claim-number">${{ entry.total }} CAD</strong>
-            <div class="delivery {{ entry.status }}">
-                {{ {"received":"Received · Queued","delivering":"Delivering","delivered":"Delivered to Finance","needs_review":"Needs review"}[entry.status] }}
-                {% if entry.status == "needs_review" %}<small>Contact Finance. Do not resubmit.</small>{% endif %}
-            </div>
+            {{ delivery(entry.status) }}
             {% if entry.available %}
             <a href="/submissions/{{ entry.reference }}/report" aria-label="Download report for {{ entry.reference }}" class="button button--secondary">Download report</a>
             {% elif entry.pending %}<span>Report pending</span>
-            {% else %}<span>Report unavailable</span>{% endif %}
+            {% else %}<span>Report unavailable. Contact Finance with your reference.</span>{% endif %}
         </article>
         {% else %}
-        <h2>No claims here yet</h2>
-        <p>Submitted claims will appear here with their purchase request workbooks.</p>
+        <div class="history-empty">
+            <h2>{{ "No older claims" if page > 1 else "No claims yet" }}</h2>
+            <p class="subtitle">After you submit a claim, you can track delivery and download your Excel report here.</p>
+        </div>
         {% endfor %}
     </div>
+    {% if page > 1 or more %}
     <nav class="action-bar" aria-label="History pages">
         {% if page > 1 %}<a class="button button--secondary" href="?page={{ page - 1 }}">Newer</a>{% endif %}
         {% if more %}<a class="button button--secondary" href="?page={{ page + 1 }}">Older</a>{% endif %}
     </nav>
+    {% endif %}
 </main>
 {% endblock %}

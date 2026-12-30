@@ -17,18 +17,19 @@
             </div>
             <div class="field">
                 <label for="password" class="field-label">{{ "Current password" if account else "Password" }}</label>
-                <input class="field-control" id="password" type="password" autocomplete="current-password" required>
+                <input class="field-control" id="password" type="password" autocomplete="current-password" aria-describedby="auth-status" required>
             </div>
             {% if account %}
             <div class="field">
                 <label for="replacement" class="field-label">New password</label>
-                <input class="field-control" id="replacement" type="password" autocomplete="new-password" minlength="8" required>
+                <input class="field-control" id="replacement" type="password" autocomplete="new-password" minlength="8" aria-describedby="password-help" required>
+                <small class="field-help" id="password-help">Use at least 8 characters. You’ll sign in again with the new password.</small>
             </div>
             {% endif %}
-            <button type="submit" class="button button--primary" disabled>{{ "Change password" if account else "Sign in" }}</button>
-            <button type="button" id="reset" class="auth-link" {% if club_email %}data-club-email{% endif %} disabled>{{ "Email a reset link" if account else "Set or reset password" }}</button>
+            <p id="auth-status" role="alert"></p>
+            <button type="submit" class="button button--primary" aria-live="polite" disabled>{{ "Change password" if account else "Sign in" }}</button>
+            <button type="button" id="reset" class="auth-link" aria-live="polite" {% if club_email %}data-club-email{% endif %} disabled>{{ "Email a reset link" if account else "Set or reset password" }}</button>
         </form>
-        <p role="status" id="auth-status" aria-live="polite"></p>
         <div id="reset-confirmation" hidden>
             <svg aria-hidden="true" width="64" height="56" viewBox="0 0 64 56" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M32 3v5M16 9l4 4M48 9l-4 4M23 22a9 9 0 0 1 18 0"/>

@@ -1,14 +1,17 @@
 {% macro notice(message, kind) -%}
 {% if message %}
-<div class="notice notice--{{ kind }}">
+<div class="notice notice--{{ kind }}" role="{{ 'alert' if kind == 'error' else 'status' }}">
     {{ message }}
 </div>
 {% endif %}
 {%- endmacro %}
 
-{% macro profile_warning() -%}
-<div class="notice notice--warning">
-    Your profile is incomplete. Update your information before starting a purchase request.
-    <a href="/edit-profile">Edit Information</a>
+{% macro delivery(status) -%}
+<div class="delivery {{ status }}">
+    {% if status == "received" %}Queued for delivery to Finance
+    {% elif status == "delivering" %}Delivering to Finance
+    {% elif status == "delivered" %}Delivered to Finance
+    {% else %}Needs review<small>Contact Finance with your reference. Do not resubmit.</small>
+    {% endif %}
 </div>
 {%- endmacro %}

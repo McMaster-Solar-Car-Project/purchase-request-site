@@ -125,8 +125,9 @@ input[type="number"] {
 
 .main-menu-shell {
   display: grid;
-  width: min(92vw, 1040px);
+  width: min(92vw, 820px);
   min-height: 100vh;
+  min-height: 100dvh;
   align-content: center;
   gap: 1rem;
   padding: 32px 0;
@@ -164,6 +165,7 @@ input[type="number"] {
 
 #authentication header {
   margin-bottom: 0.5rem;
+  text-align: center;
 }
 
 .auth-card h1 {
@@ -177,7 +179,15 @@ input[type="number"] {
   min-height: 3.15rem;
 }
 
+.auth-card .button:disabled {
+  opacity: 0.78;
+}
+
 .auth-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
   justify-self: center;
   color: var(--accent);
   background: transparent;
@@ -191,13 +201,19 @@ input[type="number"] {
   text-decoration: underline;
 }
 
+.auth-link:disabled {
+  cursor: wait;
+}
+
 #auth-status {
-  margin: 0;
-  color: var(--muted);
+  color: var(--danger);
+  font-weight: 650;
+  text-align: center;
+  text-wrap: balance;
 }
 
 #auth-status:empty {
-  display: none;
+  position: absolute;
 }
 
 #reset-confirmation {
@@ -251,7 +267,8 @@ h4 {
 }
 
 .page-header h1 {
-  font-size: clamp(2.15rem, 4.2vw, 3.5rem);
+  font-size: clamp(2rem, 4.2vw, 3rem);
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
@@ -260,8 +277,7 @@ h4 {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 1rem;
   align-items: end;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 1.1rem;
+  padding-bottom: 0.5rem;
 }
 
 .main-menu-heading {
@@ -269,8 +285,8 @@ h4 {
 }
 
 .main-menu-header h1 {
-  max-width: 720px;
-  font-size: clamp(2.15rem, 4.2vw, 3rem);
+  font-size: clamp(1.85rem, 4.2vw, 3rem);
+  letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
 
@@ -281,23 +297,19 @@ h4 {
   align-items: center;
   margin-top: 0.8rem;
   color: var(--muted);
-  font-weight: 800;
+  font-weight: 500;
 }
 
 .main-menu-user span:first-child {
   color: var(--ink);
+  font-weight: 700;
   overflow-wrap: anywhere;
-}
-
-.main-menu-logout {
-  align-self: end;
 }
 
 .subtitle,
 .field-help,
 .muted-copy,
-.card-footer,
-.request-panel p {
+.card-footer {
   color: var(--muted);
 }
 
@@ -311,7 +323,7 @@ h4 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 1rem;
-  align-items: end;
+  align-items: center;
   margin-bottom: 1.1rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -376,12 +388,6 @@ a.button:hover {
 .button--secondary {
   --button-bg: rgba(255, 255, 255, 0.03);
   --button-ink: var(--ink);
-}
-
-.button--danger {
-  --button-bg: transparent;
-  --button-ink: var(--danger);
-  --button-line: color-mix(in srgb, var(--danger), transparent 45%);
 }
 
 .button--full {

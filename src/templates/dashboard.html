@@ -1,11 +1,10 @@
 {% extends "base.html" %}
-{% from "_components.html" import profile_warning %}
 {% from "_invoice_form.html" import purchase, line_item %}
-{% block title %}Current draft · Reimbursements{% endblock %}
+{% block title %}Current draft | Purchase requests{% endblock %}
 {% block body %}
 <main class="app-shell claims">
     <header class="page-header">
-        <div><p class="eyebrow">Reimbursements</p><h1 id="claim-title" tabindex="-1">Current draft</h1></div>
+        <h1 id="claim-title" tabindex="-1">Current draft</h1>
         <nav class="action-bar" aria-label="Account">
             <a class="button button--secondary" href="/submissions">Claim history</a>
             <a class="button button--secondary" href="/home">Home</a>
@@ -13,10 +12,11 @@
         </nav>
     </header>
     {% if not profile_is_complete %}
-    {{ profile_warning() }}
-    <h2>Complete your profile first</h2>
-    <p>Your saved purchases will be here when you return.</p>
-    <a class="button button--primary" href="/edit-profile">Edit Information</a>
+    <section class="app-card status-card">
+        <h2>Complete your profile first</h2>
+        <p>Check your contact details, signature and void cheque. Your saved receipts will be here when you return.</p>
+        <a class="button button--primary" href="/edit-profile">Complete profile</a>
+    </section>
     {% else %}
     <noscript>Enable JavaScript to edit and save your receipts.</noscript>
     <div id="claims" data-owner="{{ user.id }}" data-max-forms="{{ max_forms }}" data-max-items="{{ max_items_per_form }}"
@@ -45,7 +45,7 @@
                         <path d="M23 23h26M23 32h15m6 0h5M23 41h15m6 0h5M23 51h26" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
                     </svg>
                     <h3>Start with a receipt</h3>
-                    <p>Upload a photo or PDF now. Your draft saves as you go.</p>
+                    <p>Choose <strong>Add receipt</strong> to upload a photo or PDF and enter your purchases.</p>
                 </div>
                 <div id="purchases"></div>
                 <div class="claim-tools ledger-footer" hidden>
@@ -59,11 +59,11 @@
                     <progress id="progress" max="{{ minimum_total_cad_amount or 1 }}" value="0" aria-label="Progress towards minimum"></progress>
                     <p id="remaining" aria-live="polite"></p>
                     <p class="limit">Submit at least ${{ minimum_total_cad_amount }} CAD across up to {{ max_forms }} receipts.</p>
-                    <button class="button button--primary button--full" id="review" aria-describedby="readiness" disabled>Review claim <span aria-hidden="true">→</span></button>
+                    <button class="button button--primary button--full" id="review" aria-describedby="remaining readiness" disabled>Review claim <span aria-hidden="true">→</span></button>
                     <p id="readiness"></p>
                 </section>
                 <section class="claim-owner">
-                    <p class="eyebrow">Requesting for</p>
+                    <p class="eyebrow">Claimant</p>
                     <h3>{{ user.name }}</h3>
                     <p>{{ user.team }} · {{ user.email }}</p>
                     <a href="/edit-profile">Edit profile</a>
@@ -78,7 +78,7 @@
                     <h2>Claim total</h2>
                     <p class="sum" id="review-total"></p>
                     <button id="submit" class="button button--primary button--full">Submit claim</button>
-                    <button id="back" class="text-button">Back to draft</button>
+                    <button id="back" class="text-button button--full">Back to draft</button>
                 </div>
             </div>
         </section>

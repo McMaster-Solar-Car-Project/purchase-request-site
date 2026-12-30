@@ -95,7 +95,8 @@ export function refresh(state) {
     write(root, "#remaining", below ? `$${state.remaining} CAD to reach the minimum` : "Minimum reached");
     write(root, ".compact-total", `$${state.total} CAD · ${below ? `$${state.remaining} to go` : "Minimum reached"}`);
     const missing = Object.values(state.previews).filter(p => Object.keys(p.errors).length).length;
-    write(root, "#readiness", missing ? `${missing} incomplete. Check the highlighted receipts.` : state.ready ? "Ready for review" : "Add purchases to continue.");
+    const incomplete = missing === 1 ? "1 receipt needs attention." : `${missing} receipts need attention.`;
+    write(root, "#readiness", missing ? incomplete : "");
     root.querySelector("#review").disabled = !state.ready;
     root.querySelector("#add").disabled = count >= Number(root.dataset.maxForms);
     root.querySelector(".ledger-footer").hidden = !state.id;

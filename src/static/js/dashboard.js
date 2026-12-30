@@ -108,6 +108,7 @@ function showReview(enabled) {
     $("check").hidden = !enabled;
     $("editor").hidden = enabled;
     $("claim-title").textContent = enabled ? "Review claim" : "Current draft";
+    document.title = $("claim-title").textContent + " | Purchase requests";
     $("claim-title").focus();
     window.scrollTo(0, 0);
 }

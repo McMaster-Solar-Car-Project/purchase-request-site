@@ -97,7 +97,9 @@ def preview(purchase: dict, files: set[str]) -> tuple[dict, Decimal]:
     for kind in ["receipt", "proof"] if usd else ["receipt"]:
         if kind not in files:
             errors[kind] = (
-                "Add a receipt." if kind == "receipt" else "Add proof of payment."
+                "Upload the receipt."
+                if kind == "receipt"
+                else "Upload proof of payment."
             )
     if not purchase["vendor_name"].strip():
         errors["vendor_name"] = "Enter a vendor."

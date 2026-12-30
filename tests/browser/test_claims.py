@@ -186,6 +186,45 @@ def device(browser, origin, number, mobile=False):
     return page
 
 
+@pytest.mark.parametrize(("mobile", "number"), [(False, 1), (True, 99)])
+def test_sign_in_feedback_and_retry(browser, app_origin, mobile, number):
+    page = new_page(browser, app_origin, mobile)
+    try:
+        # Pause only the emulator request so the pending state is observable.
+        pending = []
+        endpoint = "**/accounts:signInWithPassword?*"
+        page.route(endpoint, lambda route: pending.append(route), times=1)
+        with page.expect_request(endpoint):
+            sign_in(page, app_origin, number, "wrong-password")
+        button = page.get_by_role("button", name="Signing in…")
+        button.wait_for()
+        assert button.is_disabled()
+        assert button.evaluate("""el => {
+            const text = document.createRange();
+            text.selectNodeContents(el);
+            const rect = text.getBoundingClientRect();
+            return Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1;
+        }""")
+        pending[0].continue_()
+        alert = page.get_by_role("alert")
+        alert.wait_for()
+        assert alert.inner_text() == "Incorrect email or password."
+        assert alert.evaluate("el => getComputedStyle(el).textAlign === 'center'")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        email = page.get_by_label("Sign-in email")
+        password = page.get_by_label("Password", exact=True)
+        assert email.input_value() == f"user{number}@example.org"
+        assert password.input_value() == ""
+        assert password.evaluate("el => el === document.activeElement")
+        email.fill("user1@example.org")
+        password.fill("LocalOnly123!")
+        assert alert.is_hidden()
+        password.press("Enter")
+        page.wait_for_url("**/home")
+    finally:
+        page.context.close()
+
+
 def test_firebase_approval_and_settings(browser, app_origin):
     page = new_page(browser, app_origin, True)
     try:
@@ -195,10 +234,18 @@ def test_firebase_approval_and_settings(browser, app_origin):
         sign_in(page, app_origin, 5)
         page.wait_for_url("**/home")
         page.get_by_text("Your profile is incomplete", exact=False).wait_for()
+        page.get_by_role("link", name="Complete profile").click()
+        assert page.locator("#signature").evaluate("el => el.required")
+        assert page.locator("#void_cheque").evaluate("el => el.required")
+        page.get_by_role("link", name="Home").click()
         page.get_by_role("link", name="Account settings").click()
         assert page.get_by_label("Sign-in email").input_value() == "user5@example.org"
+        page.get_by_label("Current password").fill("wrong-password")
+        page.get_by_label("New password").fill("NewLocalOnly123!")
+        page.get_by_role("button", name="Change password").click()
+        page.get_by_text("Incorrect current password.").wait_for()
         page.get_by_role("link", name="Back to home").click()
-        page.get_by_role("button", name="Logout").click()
+        page.get_by_role("button", name="Sign out").click()
         page.wait_for_url("**/login")
         assert page.request.get(app_origin + "/api/drafts/current").status == 401
     finally:
@@ -377,9 +424,12 @@ def details(card, vendor, price, usd=False):
 def submit(page):
     page.locator("#review").click()
     page.locator("#review-profile").get_by_text("Member 1", exact=False).wait_for()
+    amount = page.locator("#review-total").inner_text()
     page.locator("#submit").click()
     page.wait_for_url("**/success?submission_id=*")
-    return page.locator(".status-card strong").first.inner_text().split()[-1]
+    assert page.get_by_role("heading", name=amount).is_visible()
+    assert page.get_by_text("Queued for delivery to Finance").is_visible()
+    return page.locator(".reference span").inner_text()
 
 
 @pytest.fixture(scope="module")
@@ -469,7 +519,7 @@ def test_stale_tab_review_and_previous_report(
     saved(laptop)
     assert laptop.locator("#total").inner_text() == "180.26"
     ref = submit(laptop)
-    laptop.get_by_role("button", name="Logout").click()
+    laptop.get_by_role("button", name="Sign out").click()
     laptop.wait_for_url("**/login")
     login(laptop, app_origin, 1)
     assert not laptop.locator(".purchase").count()
@@ -645,7 +695,7 @@ def test_profile_rejects_large_replacement_without_losing_edits(
     assert upload.get_attribute("data-limit") in upload.evaluate(
         "el => el.validationMessage"
     )
-    page.get_by_role("button", name="Update Information").click()
+    page.get_by_role("button", name="Save profile").click()
     assert page.locator("#address").input_value() == "New address"
     assert upload.evaluate("el => document.activeElement === el")
     upload.set_input_files({"name": name, "mimeType": mime, "buffer": bytes(limit)})

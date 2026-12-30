@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{{ "Form expired" if form_expired else "Server error" }}{% endblock %}
+{% block title %}{{ "Sign-in unavailable" if unavailable else "Form expired" if form_expired else "Server error" }} | Purchase requests{% endblock %}
 {% block body_class %}app-page status-page{% endblock %}
 
 {% block body %}
@@ -11,14 +11,15 @@
         <p class="subtitle">We couldn’t verify your session. Please try again in a moment.</p>
         {% elif form_expired %}
         <h1>Form expired</h1>
-        <p class="subtitle">Reload the page and try again. Your changes were not submitted.</p>
-        <a href="/login" class="button button--secondary">Sign in</a>
+        <p class="subtitle">Your changes weren’t submitted. Sign in again and reopen the form.</p>
         {% else %}
-        <h1>Internal Server Error</h1>
-        <p class="subtitle">Something went wrong on our end. We're investigating the issue.</p>
-        <footer class="card-footer">
-            <p><strong>Need help?</strong> Please contact Raj on Teams.</p>
-        </footer>
+        <h1>Something went wrong</h1>
+        <p class="subtitle">If you just submitted a claim, check Claim history before trying again.</p>
+        {% endif %}
+        {% if unavailable or form_expired %}
+        <a href="/login" class="button button--primary">Back to sign in</a>
+        {% else %}
+        <a href="/submissions" class="button button--primary">Claim history</a>
         {% endif %}
     </section>
 </main>

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from src.core.business_time import business_time, stored_utc
 from src.db.schema import get_db
+from src.models.drafts import money
 from src.routers.utils import Principal, current_member, templates
 from src.services.submission_tracking import (
     accepted_batch,
@@ -39,7 +40,10 @@ def success_page(
         context={
             "report": doc.filename if doc and report_path(doc) else None,
             "pending": doc is None and receipt.status in ("received", "delivering"),
-            "current_time": business_time(stored_utc(receipt.accepted_at)),
+            "date": business_time(stored_utc(receipt.accepted_at)).strftime(
+                "%b %d, %Y"
+            ),
+            "total": money(receipt.total_cad),
             "receipt": receipt,
         },
         headers={"Cache-Control": "private, no-store"},

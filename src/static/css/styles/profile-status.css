@@ -54,24 +54,23 @@
   font-size: 0.9rem;
 }
 
-.highlight-panel {
-  border-color: color-mix(in srgb, var(--accent), transparent 45%);
-  background: color-mix(in srgb, var(--accent), transparent 90%);
-}
-
-.highlight-panel strong {
-  color: var(--ink);
-}
-
 .status-card {
   display: grid;
   gap: 1rem;
+  overflow-wrap: anywhere;
 }
 
-.meta-row {
-  display: grid;
-  gap: 0.25rem;
-  margin: 0.9rem 0;
+.status-card > .button {
+  justify-self: start;
+}
+
+.status-shell .page-header h1 {
+  font-size: clamp(1.8rem, 4vw, 2.5rem);
+}
+
+.status-card h2 {
+  margin-bottom: 0.35rem;
+  font-size: 1.8rem;
 }
 
 .card-footer {
@@ -82,12 +81,4 @@
 
 .status-card > :is(.notice, .eyebrow, .subtitle) {
   margin: 0;
-}
-
-.card-footer p {
-  margin: 0;
-}
-
-.card-footer p + p {
-  margin-top: 0.45rem;
 }

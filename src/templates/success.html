@@ -1,50 +1,38 @@
 {% extends "base.html" %}
-
-{% block title %}Purchase Request Submitted - Success{% endblock %}
+{% from "_components.html" import delivery %}
+{% block title %}Claim submitted | Purchase requests{% endblock %}
 {% block body_class %}app-page status-page{% endblock %}
 
 {% block body %}
 <main class="app-shell status-shell">
     <header class="page-header">
-        <div>
-            <p class="eyebrow">Submitted</p>
-            <h1>Purchase Request Submitted</h1>
-        </div>
-        <div class="action-bar">
+        <h1>Claim submitted</h1>
+        <nav class="action-bar" aria-label="Account">
             <a href="/submissions" class="button button--secondary">Claim history</a>
             <a href="/home" class="button button--secondary">Home</a>
             {% include "_logout.html" %}
-        </div>
+        </nav>
     </header>
 
     <section class="app-card status-card">
-        <p><strong>Reference {{ receipt.reference }}</strong></p>
-        <p role="status">
-            {% if receipt.status == "received" %}Received. Delivery to Finance is queued.
-            {% elif receipt.status == "delivering" %}Delivery to Finance is in progress.
-            {% elif receipt.status == "delivered" %}Delivered to Finance.
-            {% else %}Delivery needs review. Please give Finance your reference and do not resubmit.
-            {% endif %}
-            You can close this page. Check delivery later in Claim history.
-        </p>
-        {% if not report %}
-        <p>{% if pending %}Report pending. Check Claim history later.{% else %}Report unavailable. Contact Finance with your reference.{% endif %}</p>
-        {% else %}
-        <div class="request-panel highlight-panel">
-            <p><strong>Your purchase request has been compiled into an Excel report.</strong></p>
-            <div class="meta-row">
-                <span>Generated</span>
-                <strong>{{ current_time.strftime('%B %d, %Y') }}</strong>
-            </div>
-            <a href="/submissions/{{ receipt.reference }}/report" class="button button--primary" download="{{ report }}">
-                Download Excel Report
-            </a>
+        <div>
+            <h2>${{ total }} CAD</h2>
+            <p>Received {{ date }} (Toronto time)</p>
+            <p class="reference">Reference <span>{{ receipt.reference }}</span></p>
         </div>
+        {{ delivery(receipt.status) }}
+        <p>You can close this page. Track delivery in Claim history.</p>
+        {% if report %}
+        <a href="/submissions/{{ receipt.reference }}/report" class="button button--primary" download="{{ report }}">
+            Download report (Excel)
+        </a>
+        {% elif pending %}
+        <p>Report pending. Check Claim history later.</p>
+        {% else %}
+        <p>Report unavailable. Contact Finance with your reference.</p>
         {% endif %}
-
         <footer class="card-footer">
-            <p>For questions about approval or payment, contact Finance with your reference.</p>
-            <p><strong>Keep your receipt:</strong> Keep the purchase request for your own records.</p>
+            <p>Keep your receipts. For approval or payment questions, give Finance your reference.</p>
         </footer>
     </section>
 </main>
