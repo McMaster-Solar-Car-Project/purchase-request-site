@@ -46,7 +46,7 @@ def test_production_requires_https_and_secure_cookie(
         .lower()
     )
     assert (
-        "__host-purchase-v2=" in cookie and "httponly" in cookie and "secure" in cookie
+        "__host-purchase-v3=" in cookie and "httponly" in cookie and "secure" in cookie
     )
     assert middleware.kwargs["same_site"] == "lax"
 

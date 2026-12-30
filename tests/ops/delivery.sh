@@ -2,8 +2,9 @@
 # All HTTP targets are on the internal test network. No host .env or credentials.
 source "$(dirname "$0")/sandbox.sh"
 cp -R "$root/tests/ops/crash" .
+cp "$root"/tests/ops/{clerk.yml,clerk_stub.py,fixture_app.py} .
 export SESSIONS_ROOT=/private/test
-compose+=(-f crash/compose.yml)
+compose+=(-f clerk.yml -f crash/compose.yml)
 trap 'if [[ $? != 0 ]]; then "${compose[@]}" logs --tail 40 app worker fake; fi; cleanup' EXIT
 
 check() { "${compose[@]}" exec -T app python -m crash.check "$1" "$scenario"; }

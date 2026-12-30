@@ -61,7 +61,16 @@ lefthook install
 
 ### 3. Environment Variables
 
-Copy `.env.example` to `.env`. See the [operations guide](docs/rollout.md) for HTTPS, SMTP and the irreversible account migration.
+Copy `.env.example` to `.env`. Use Clerk development keys, a disposable database and synthetic member data. Set
+`PUBLIC_ORIGIN` to the exact address you open, such as `http://localhost:8000`.
+The [operations guide](docs/rollout.md#member-access) covers Clerk invitations,
+member approval and the irreversible credential migration. You can run all offline
+tests without Clerk credentials.
+
+For development you can keep the two Clerk keys in a private, ignored
+`.env.clerk.local` file. Pass `--env-file .env --env-file .env.clerk.local` to Compose
+after checking that `.env` points only to a disposable local database and test
+destinations. Never mix development Clerk keys with real member records.
 
 Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, filter by
 `account_email:"member@example.com"` to see when that account logged in or successfully submitted a purchase request.
@@ -113,11 +122,13 @@ uv run pytest tests/unit tests/api
 ```
 
 The browser and operations tests use Chrome, Docker Compose, disposable PostgreSQL and synthetic data.
+They verify signed test sessions with Clerk’s Python SDK. The simulated Clerk widget,
+signing keys and test routes live only in the test harness. The production image
+contains none of them.
 
 ```bash
 uv run --frozen --with playwright==1.65.3 python -m pytest tests/browser
 bash tests/ops/smoke.sh     # Migrations, concurrency and file persistence
-bash tests/ops/accounts.sh  # Invitations, resets and SMTP outage with Mailpit
 bash tests/ops/delivery.sh  # Worker crash and recovery with fake Google services
 ```
 

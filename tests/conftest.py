@@ -9,11 +9,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from src.core.identity import hasher
 from src.core.settings import Settings
+from tests.ops.clerk_stub import FakeClerk
 
 Settings.model_config["env_file"] = None
 os.environ["ENVIRONMENT"] = "testing"
+os.environ["PUBLIC_ORIGIN"] = "https://localhost"
+os.environ["CLERK_PUBLISHABLE_KEY"] = "pk_test_dGVzdC5jbGVyay5pbnZhbGlkJA"
+os.environ["CLERK_SECRET_KEY"] = "sk_test_fixture"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 TINY_PNG_BYTES = b64decode(
@@ -21,13 +24,17 @@ TINY_PNG_BYTES = b64decode(
 )
 
 
-@pytest.fixture(scope="session")
-def password_hash():
-    return hasher.hash("test-password")
+@pytest.fixture
+def clerk(monkeypatch):
+    from src.services import accounts
+
+    fixture = FakeClerk()
+    monkeypatch.setattr(accounts, "clerk", lambda: fixture)
+    return fixture
 
 
 @pytest.fixture
-def site(monkeypatch, tmp_path, password_hash):
+def site(monkeypatch, tmp_path, clerk):
     """Use the app's routes with isolated profiles and submission receipts."""
     from src.db.schema import Base, User, get_db
     from src.main import create_app
@@ -47,8 +54,7 @@ def site(monkeypatch, tmp_path, password_hash):
                     address="123 Main St",
                     team="Software",
                     login_email=f"user{user_id}@example.com",
-                    password_hash=password_hash,
-                    email_verified=True,
+                    clerk_user_id=f"user_{user_id}",
                     enabled=True,
                     signature_data=TINY_PNG_BYTES,
                     void_cheque=b"%PDF-test",
@@ -75,7 +81,10 @@ def site(monkeypatch, tmp_path, password_hash):
             assert user is not None
             request.session.clear()
             request.session.update(
-                user_id=user.id, version=user.session_version, csrf="test-csrf"
+                user_id=user.id,
+                version=user.session_version,
+                clerk_session=f"sess_{user.id}_test",
+                csrf="test-csrf",
             )
         return {"ok": True}
 

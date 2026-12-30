@@ -19,7 +19,6 @@ from src.core.assets import STATIC_ASSET_PREFIX, STATIC_DIRECTORY
 from src.core.logging_utils import configure_logging, configure_sentry
 from src.core.settings import get_settings
 from src.db.schema import check_database
-from src.routers.auth import FORGOT_MESSAGE, page
 from src.routers.auth import router as auth_router
 from src.routers.dashboard import router as dashboard_router
 from src.routers.download import router as download_router
@@ -41,6 +40,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     settings = get_settings()
     if settings.is_testing:
         settings.require_google_settings()
+    settings.require_clerk()
     settings.prepare_sessions_root()
     configure_sentry(settings.sentry_dsn)
     try:
@@ -51,12 +51,10 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
 
 
 def handle_exceed_limit(request: Request, exc: Exception):
-    """Handle rate limit exceeded errors by redirecting to login with error message"""
+    """Answer the login exchange without redirecting a bearer token."""
     if not isinstance(exc, RateLimitExceeded):
         raise exc
-    if request.url.path == "/forgot-password":
-        return page(request, "sent", message=FORGOT_MESSAGE)
-    return RedirectResponse(url="/login?error=ratelimit", status_code=303)
+    return JSONResponse({"error": "rate_limited"}, status_code=429)
 
 
 def home():
@@ -87,7 +85,21 @@ def http_exception_handler(request: Request, exc: Exception):
     if not isinstance(exc, StarletteHTTPException):
         raise exc
     if request.url.path.startswith("/api/drafts"):
-        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        detail = (
+            "We couldn’t verify your session. Keep this tab open and retry."
+            if exc.status_code == 503
+            else exc.detail
+        )
+        return JSONResponse({"detail": detail}, status_code=exc.status_code)
+    if request.url.path == "/login" and exc.status_code == 403:
+        return JSONResponse({"error": "form_expired"}, status_code=403)
+    if exc.status_code == 503:
+        return templates.TemplateResponse(
+            request=request,
+            name="error.html",
+            context={"unavailable": True},
+            status_code=503,
+        )
     if exc.status_code == 403:
         return templates.TemplateResponse(
             request=request,
@@ -129,9 +141,9 @@ def create_app() -> FastAPI:
     application.add_middleware(
         SessionMiddleware,
         secret_key=session_secret,
-        session_cookie="__Host-purchase-v2"
+        session_cookie="__Host-purchase-v3"
         if settings.is_production
-        else "purchase-v2",
+        else "purchase-v3",
         https_only=settings.is_production,
         same_site="lax",
         max_age=60 * 60 * 24,

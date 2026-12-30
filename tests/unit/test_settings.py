@@ -1,3 +1,4 @@
+from base64 import b64encode
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,8 +12,9 @@ def _settings(environment: str = "testing", **overrides: object) -> Settings:
     values: dict[str, object] = {
         "ENVIRONMENT": environment,
         "PUBLIC_ORIGIN": "https://claims.example.org",
-        "SMTP_HOST": "mail.example.org",
-        "MAIL_FROM": "club@example.org",
+        "CLERK_PUBLISHABLE_KEY": "pk_live_"
+        + b64encode(b"test.clerk.invalid$").decode(),
+        "CLERK_SECRET_KEY": "sk_live_fixture",
         "DATABASE_URL": "postgresql://user:password@database.example/app",
         "HOST": "0.0.0.0",
         "GOOGLE_SHEET_ID": "sheet-id",
@@ -150,10 +152,19 @@ def test_invalid_public_origin_rejected(origin):
         _settings(PUBLIC_ORIGIN=origin)
 
 
-def test_insecure_mail_rejected_in_production():
-    with pytest.raises(ValidationError, match="secure SMTP"):
+@pytest.mark.parametrize(
+    "key", ["", "pk_test_dGVzdC5jbGVyay5pbnZhbGlkJA", "pk_live_invalid"]
+)
+def test_production_requires_clerk(key):
+    with pytest.raises(ValueError, match="CLERK"):
         _settings(
             "production",
             SESSION_SECRET="stable-production-secret-123456789",
-            SMTP_SECURITY="plain",
-        )
+            CLERK_PUBLISHABLE_KEY=key,
+        ).require_clerk()
+
+
+def test_http_origin_only_allowed_on_test_loopback():
+    _settings(PUBLIC_ORIGIN="http://localhost:8080")
+    with pytest.raises(ValidationError, match="HTTPS"):
+        _settings("production", PUBLIC_ORIGIN="http://localhost:8080")

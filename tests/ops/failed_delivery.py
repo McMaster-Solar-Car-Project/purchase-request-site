@@ -27,7 +27,6 @@ with SessionLocal.begin() as db:
         team="Software",
         address="123 Test Street",
         enabled=True,
-        email_verified=True,
         login_email=email,
         signature_data=b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yY6kAAAAASUVORK5CYII="

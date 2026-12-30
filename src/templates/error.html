@@ -6,9 +6,12 @@
 {% block body %}
 <main class="app-shell status-shell">
     <section class="app-card status-card">
-        {% if form_expired %}
+        {% if unavailable %}
+        <h1>Sign-in service unavailable</h1>
+        <p class="subtitle">We couldn’t verify your session. Please try again in a moment.</p>
+        {% elif form_expired %}
         <h1>Form expired</h1>
-        <p class="subtitle">Reload the page or reopen the link in your email and try again. Your changes were not submitted.</p>
+        <p class="subtitle">Reload the page and try again. Your changes were not submitted.</p>
         <a href="/login" class="button button--secondary">Sign in</a>
         {% else %}
         <h1>Internal Server Error</h1>

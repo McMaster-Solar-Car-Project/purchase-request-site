@@ -11,6 +11,8 @@ PURCHASE_REQUEST_SUBMITTED = "Purchase request submitted"
 
 def configure_logging() -> None:
     """Configure standard logging once, writing container-friendly logs to stdout."""
+    # HTTPX logs full Clerk session URLs at INFO.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.basicConfig(
         level=logging.INFO,
         format="[%(asctime)s] [%(levelname)s] %(name)s: %(message)s",

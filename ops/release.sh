@@ -66,14 +66,14 @@ if [[ "$mode" == first || "$mode" == backup ]]; then
     restore "$backup"
 fi
 
-# Plaintext removal breaks the previous image. Require a separate, drained
+# Local credential removal breaks the previous image. Require a separate, drained
 # maintenance window even when the private volume is already mounted.
 if [[ "$mode" == deploy ]]; then
     "${run[@]}" app python -c '
 from sqlalchemy import inspect
 from src.db.schema import engine
 columns = {column["name"] for column in inspect(engine).get_columns("users")}
-if "password" in columns or "password_hash" not in columns:
+if "clerk_user_id" not in columns:
     raise SystemExit("Account cutover requires maintenance. Follow docs/rollout.md.")
 if not inspect(engine).has_table("reimbursements"):
     raise SystemExit("Drain legacy submissions and follow docs/rollout.md for cutover.")
@@ -86,10 +86,10 @@ rollback="${project}-rollback:${old:0:12}"
 docker tag "$previous" "$rollback"
 echo "$rollback" > "$release/previous-image"
 if [[ "$mode" == cutover || "$mode" == first ]]; then
-    echo "After migration, use only an account-compatible image. Do not restore the plaintext app."
+    echo "After migration, use only a Clerk-compatible image."
 else
     echo "Rollback image: $rollback"
 fi
-"${run[@]}" app python -c 'from src.core.settings import get_settings; get_settings().prepare_sessions_root()'
+"${run[@]}" app python -c 'from src.core.settings import get_settings; get_settings().require_clerk(); get_settings().prepare_sessions_root()'
 "${run[@]}" app alembic upgrade head
 "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 90 app worker

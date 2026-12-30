@@ -13,7 +13,5 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: Test migrations and run the Docker image against PostgreSQL 16
         run: bash tests/ops/smoke.sh
-      - name: Rehearse invitation and recovery with local Mailpit and Chrome
-        run: bash tests/ops/accounts.sh
       - name: Crash the delivery worker against isolated Google substitutes
         run: bash tests/ops/delivery.sh

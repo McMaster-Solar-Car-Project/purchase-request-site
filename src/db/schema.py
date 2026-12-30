@@ -10,7 +10,6 @@ from src.core.settings import get_settings
 from src.db.models import (
     PDF_HEADER,
     PNG_HEADER,
-    AccountLink,
     Base,
     ClaimDraft,
     DeliveryAudit,
@@ -92,7 +91,6 @@ def check_database() -> None:
             raise RuntimeError("Database is not at this release's Alembic head")
         for table in (
             User,
-            AccountLink,
             DraftSubmission,
             Reimbursement,
             Receipt,

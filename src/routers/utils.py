@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from src.core.assets import STATIC_ASSET_PREFIX
 from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM
 from src.db.schema import User, get_db
+from src.services import accounts
 
 
 def template_context(request: Request) -> dict[str, str]:
@@ -68,27 +69,24 @@ class Principal(NamedTuple):
     id: int
     login_email: str
     session_version: int
-    email_verified: bool
 
 
-def session_account(request: Request, db: Session = Depends(get_db)) -> Principal:
+def current_member(request: Request, db: Session = Depends(get_db)) -> Principal:
     user_id = request.session.get("user_id")
     version = request.session.get("version")
-    if type(user_id) is int and type(version) is int:
-        row = db.execute(
-            select(
-                User.id, User.login_email, User.session_version, User.email_verified
-            ).where(User.id == user_id, User.enabled, User.session_version == version)
-        ).one_or_none()
-        if row and row.login_email:
-            return Principal(
-                row.id, row.login_email, row.session_version, row.email_verified
-            )
+    sid = request.session.get("clerk_session")
+    if type(user_id) is int and type(version) is int and isinstance(sid, str):
+        subject = accounts.active_subject(sid)
+        if subject:
+            row = db.execute(
+                select(User.id, User.login_email, User.session_version).where(
+                    User.id == user_id,
+                    User.enabled,
+                    User.session_version == version,
+                    User.clerk_user_id == subject,
+                )
+            ).one_or_none()
+            if row and row.login_email:
+                return Principal(row.id, row.login_email, row.session_version)
     request.session.clear()
     raise AuthRedirect()
-
-
-def current_member(account: Principal = Depends(session_account)) -> Principal:
-    if not account.email_verified:
-        raise AuthRedirect("/enroll")
-    return account

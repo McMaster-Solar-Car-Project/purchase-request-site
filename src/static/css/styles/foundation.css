@@ -115,7 +115,7 @@ input[type="number"] {
 }
 
 .auth-shell {
-  width: min(92vw, 500px);
+  width: min(92vw, 400px);
 }
 
 .main-menu-shell {
@@ -148,16 +148,31 @@ input[type="number"] {
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
   gap: 1.25rem;
-  padding: clamp(1.25rem, 3vw, 2rem);
 }
 
-.auth-card form + form {
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--line);
+.auth-card > header,
+#clerk-status {
+  text-align: center;
 }
 
-.auth-card > .notice {
-  margin: 0;
+.auth-card > header > p:not(.eyebrow) {
+  color: var(--muted);
+  margin-block: 0.6rem;
+}
+
+#auth-actions {
+  justify-content: center;
+}
+
+#clerk-widget {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+}
+
+#clerk-status:empty,
+#clerk-widget:empty {
+  display: none;
 }
 
 .eyebrow,
@@ -183,7 +198,7 @@ h4 {
   line-height: 1.08;
 }
 
-.auth-card h1,
+.auth-card > header > h1,
 .status-card h1 {
   font-size: clamp(2.25rem, 5vw, 3.25rem);
 }

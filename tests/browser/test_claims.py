@@ -11,17 +11,15 @@ import pytest
 from openpyxl import load_workbook
 
 playwright = pytest.importorskip("playwright.sync_api")
-PASSWORD = "synthetic member password"
 SEED = """
 import os
 from base64 import b64decode
-from src.core.identity import hasher
 from src.db.schema import SessionLocal,User
 assert os.environ['DATABASE_URL']=='postgresql://postgres@postgres/postgres'
 with SessionLocal.begin() as db:
     for i in range(1,5):
         email=f'user{i}@example.org'
-        db.add(User(name=f'Member {i}',email=email,personal_email='payments@example.org',login_email=email,team='Firmware',address='123 Test Street',email_verified=True,enabled=True,password_hash=hasher.hash('synthetic member password'),
+        db.add(User(name=f'Member {i}',email=email,personal_email='payments@example.org',login_email=email,team='Firmware',address='123 Test Street',enabled=False,
             signature_data=b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yY6kAAAAASUVORK5CYII='),
             void_cheque=b'%PDF-private'))
 """
@@ -41,6 +39,9 @@ def app_origin():
             "alembic.ini",
             "docker-compose.yml",
             "tests/ops/postgres.yml",
+            "tests/ops/clerk.yml",
+            "tests/ops/clerk_stub.py",
+            "tests/ops/fixture_app.py",
         ):
             shutil.copy(name, root)
         for name in ("src", "migrations"):
@@ -81,6 +82,8 @@ def app_origin():
                     "docker-compose.yml",
                     "-f",
                     "postgres.yml",
+                    "-f",
+                    "clerk.yml",
                     *args,
                 ],
                 env=env,
@@ -123,17 +126,39 @@ def browser(app_origin):
         chrome.close()
 
 
+# Only the browser widget and Clerk's remote API are simulated. FastAPI
+# verifies each ephemeral RSA-signed token using Clerk's session verifier.
+WIDGET = """
+window.Clerk = {
+    async load() {
+        if (location.pathname === "/login" && !location.search) {
+            sessionStorage.removeItem("fixture");
+        }
+        const member = new URLSearchParams(location.search).get("fixture");
+        if (member !== null) {
+            const { token } = await (await fetch("/fixture/token/" + member)).json();
+            sessionStorage.setItem("fixture", token);
+        }
+        const token = sessionStorage.getItem("fixture");
+        this.isSignedIn = Boolean(token);
+        this.session = { getToken: async () => token,
+                         id: token && JSON.parse(atob(token.split(".")[1].replaceAll("-", "+").replaceAll("_", "/"))).sid };
+    },
+    mountSignIn(element) { element.textContent = "Fixture sign in"; },
+    mountUserProfile(element) { element.textContent = "Fixture profile"; },
+    signOut() { sessionStorage.clear(); location.replace("/login"); }
+};
+"""
+
+
 def login(page, origin, number):
-    page.goto(origin + "/login")
-    page.locator("input[name=email]").fill(f"user{number}@example.org")
-    page.locator("input[name=password]").fill(PASSWORD)
-    page.get_by_role("button", name="Sign in").click()
-    page.wait_for_url("**/home")
+    page.goto(f"{origin}/login?fixture={number}")
+    page.wait_for_url("**/home", timeout=8000)
     page.locator('a[href="/dashboard"]').click()
     ready(page)
 
 
-def device(browser, origin, number, mobile=False):
+def new_page(browser, origin, mobile=False):
     context = browser.new_context(
         viewport={"width": 390 if mobile else 1366, "height": 844 if mobile else 960},
         is_mobile=mobile,
@@ -147,11 +172,48 @@ def device(browser, origin, number, mobile=False):
             else route.abort()
         ),
     )
+    context.route(
+        "https://test.clerk.invalid/npm/**",
+        lambda route: route.fulfill(
+            body=WIDGET if "clerk.browser" in route.request.url else "",
+            content_type="text/javascript",
+            headers={"Access-Control-Allow-Origin": "*"},
+        ),
+    )
     page = context.new_page()
     page.set_default_timeout(7000)
     page.on("pageerror", lambda exc: print("Browser error", exc))
+    return page
+
+
+def device(browser, origin, number, mobile=False):
+    page = new_page(browser, origin, mobile)
     login(page, origin, number)
     return page
+
+
+def test_clerk_approval_and_settings(browser, app_origin):
+    page = new_page(browser, app_origin, True)
+    try:
+        page.goto(app_origin + "/login")
+        page.get_by_text("Fixture sign in").wait_for()
+        assert not page.locator("input[type=password]").count()
+        page.goto(app_origin + "/login?fixture=0")
+        page.get_by_text("This account needs club approval", exact=False).wait_for()
+        assert page.request.get(app_origin + "/api/drafts/current").status == 401
+        page.get_by_role("button", name="Sign out of Clerk").click()
+        page.get_by_text("Fixture sign in").wait_for()
+        page.goto(app_origin + "/login?fixture=5")
+        page.wait_for_url("**/home")
+        page.get_by_text("Your profile is incomplete", exact=False).wait_for()
+        page.get_by_role("link", name="Account settings").click()
+        page.get_by_text("Fixture profile").wait_for()
+        page.get_by_role("link", name="Back to home").click()
+        page.get_by_role("button", name="Logout").click()
+        page.wait_for_url("**/login")
+        assert page.request.get(app_origin + "/api/drafts/current").status == 401
+    finally:
+        page.context.close()
 
 
 def ready(page):

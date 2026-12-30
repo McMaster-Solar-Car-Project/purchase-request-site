@@ -12,10 +12,12 @@ image, Drive parent, spreadsheet, tab and writable `<project>_sessions` volume.
 - Terminate TLS at the proxy, redirect HTTP, reject unknown hosts and overwrite
   `Host`, `X-Forwarded-Proto` and `X-Forwarded-For`. Set `FORWARDED_ALLOW_IPS` to the
   actual trusted proxy peer as seen by the container. Allow the upload budget plus multipart overhead.
-  Verify client IPs and the Secure, HttpOnly, SameSite=Lax `__Host-purchase-v2` cookie.
-- Set `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` and `SMTP_SECURITY` (`starttls` or `ssl`).
-  Supply both SMTP credentials if required. Disable mail link rewriting and tracking.
-  Keep request bodies, cookies, passwords and links out of logs.
+  Verify client IPs and the Secure, HttpOnly, SameSite=Lax `__Host-purchase-v3` cookie.
+- Set `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` from the **same** dedicated
+  Clerk application and instance. Use live keys only on the production host.
+  Set up [member access](#member-access) before migration. Remove obsolete SMTP
+  settings. Keep access tokens, cookies, query strings, request bodies and
+  invitation URLs out of logs. Only the publishable key goes into HTML.
 - Verify Google permissions and destinations. Even a testing worker can write.
   For isolated rehearsals use the [offline commands](../CONTRIBUTING.md#3-test-your-changes).
 
@@ -31,8 +33,12 @@ Alembic verifies an unversioned legacy schema before
 adoption. On drift, inspect the database and search path and resolve the mismatch
 on a restored copy. Never stamp manually. Migration `0002_accounts` locks users,
 hashes passwords once with Argon2id and permanently removes the plaintext column.
-Old sessions expire. Plan to replace every shared credential, including ones
-known to have been shared outside the database. Protect backups containing plaintext.
+Migration `0005_clerk` removes the hashes, local verification state and reset
+links, bumps each session version and disables all existing profiles until a
+club administrator links them. It preserves member IDs, contact details,
+documents, claims, drafts and delivery work. The cookie name changes too.
+**This cutover is irreversible.** Protect older backups, rotate any shared
+credentials used elsewhere and never give old passwords to Clerk.
 
 1. Run **Build and Deploy to Production** manually on main with **prepare_only**.
    Wait for the image pull. Keep the printed release directory with its exact
@@ -67,14 +73,15 @@ known to have been shared outside the database. Protect backups containing plain
 
    ```sh
    backup=/absolute/path/printed/by/first-or-backup
-   purchase_compose exec -T app alembic current  # 0004_claim_drafts
+   purchase_compose exec -T app alembic current  # 0005_clerk
    purchase_compose ps app worker
    curl -fsS http://127.0.0.1:8000/health
    purchase_compose exec -T app python - snapshot < "$release/ops/session_files.py" | cmp - "$backup/manifest.json"
    ```
 
-6. Disable any known shared credentials and re-invite verified members.
-   Check login, SMTP, draft saves, an authorized report and worker health.
+6. With access restricted at the proxy, test an approved returning member, a
+   denied account, logout, draft saving and an authorized report. Verify that
+   Clerk blocks public sign-up. Check worker health.
    Reopen traffic and monitor storage, queued jobs and review cases.
 
 ## Subsequent releases and rollback
@@ -91,7 +98,7 @@ APP_IMAGE=$(cat "$release/previous-image") docker compose --project-directory "$
   --wait --wait-timeout 90 app worker
 ```
 
-Otherwise roll forward. Never run the plaintext image after account migration,
+Otherwise roll forward. Never run an older password-based image after this migration,
 downgrade away drafts or remove the sessions volume.
 
 ## Backup and restore
@@ -120,33 +127,71 @@ bash "$release/ops/release.sh" restore "$backup"
 ```
 
 Restore rejects divergent files. Verify the revision, counts and hashes, rotate
-the session secret and invalidate restored account links. Reconcile Google writes
+the session secret and compare restored member bindings with Clerk. Reapply
+access blocks and revoke affected Clerk sessions. Reconcile Google writes
 since the backup before starting any worker. Repeat the readiness checks.
 
 ## Member access
 
-All legacy email addresses start unverified. Returning members sign in, confirm
-their old password, verify an address they control and choose a new password.
-Personal addresses work. Finance contact and e-transfer fields never route resets.
-Use Account settings to change credentials. A new address must be verified first.
-Forgot password links expire in 20 minutes. Resets require a fresh login.
+### Clerk setup
 
-Restrict host access to trusted operators. Confirm membership and ownership
-independently before inviting anyone. Resolve duplicate, placeholder, shared or
-locked accounts by ID. Never create another account to recover an existing one.
+Use a dedicated club-owned application. In each instance, choose
+[**Invite-only**](https://clerk.com/docs/guides/secure/restricting-access)
+under Restrictions. Enable required verified email, password, email codes,
+password recovery and the hosted Account Portal. Personal addresses work.
+Keep public registration, enterprise connections and social login off.
+Keep Clerk Test mode off in production. Configure the app Home URL to point to
+`PUBLIC_ORIGIN/login` and keep the hosted sign-up page for invitation links.
+Use the same origin in the browser, including the port for local development.
+Only local testing allows HTTP on localhost or 127.0.0.1.
+
+The web app checks Clerk's signature, issuer, originating site, active session
+and verified primary address before it accepts a login. It binds ownership to
+the Clerk user ID. The Finance contact and e-transfer fields stay independent.
+Members change credentials under **Account settings** and use **Forgot password**
+in Clerk. No site password, reset link storage or mail server is required.
+
+### Invite or restore access
+
+Restrict host and Clerk Dashboard access to trusted club operators. Verify
+membership independently. From the project directory use the release's
+`purchase_compose` function above, or the matching local Compose project.
 
 ```sh
 accounts() { purchase_compose exec -T app python -m src.accounts "$@"; }
 accounts lookup member@example.org
-accounts invite new-member@example.org
-accounts invite recovered@example.org --user-id 42
-accounts resend 42
-accounts disable 42
 ```
 
-An invitation by ID locks access and revokes previous sessions and links.
-Invitations last 24 hours. Resend after fixing any SMTP failure. Disabling
-preserves claims and documents. A verified invitation by ID restores access.
+- **New member** — After checking that the person has no previous claims or
+  profile, run `accounts invite-new member@example.org`. Clerk emails a one-time
+  invitation. Its [backend-set invitation metadata](https://clerk.com/docs/guides/users/inviting)
+  allows one blank profile. If delivery is uncertain, check Invitations in
+  Clerk before retrying. Revoke an incorrect or expired invite there.
+- **Returning member** — Find the original numeric ID using lookup and club
+  records. Resolve shared or placeholder addresses by checking with the club.
+  Send an invitation from Clerk Dashboard. Once accepted, confirm the person
+  and the ID again, then open the Clerk user and set **Private metadata** to
+  `{"purchase_member": 42}`, replacing 42 with that integer. Preserve unrelated
+  keys. Ask the member to sign in or click **Try again**. This grants access
+  to the existing profile, including its documents. A typo could expose another
+  member's records. A matching address alone grants nothing.
+- **Dashboard-only onboarding** — For a genuinely new Dashboard invitee, use
+  `{"purchase_member": "new"}` under **Private metadata** after acceptance.
+  Dashboard invitations alone do not include a grant. Never put an existing
+  member number in public or unsafe metadata.
+- **Remove access** — Ban the member in Clerk and revoke active sessions.
+  `accounts disable 42` also blocks the linked profile locally and invalidates
+  site sessions. Keep the profile and claims. Metadata changes alone do not
+  revoke existing sessions. A second Clerk ID cannot take over a bound profile.
+  Recover the original Clerk account instead of issuing another identity.
+  After independently verifying the same member, unban them in Clerk and use
+  `accounts enable 42` if you applied the local block. Old site cookies stay invalid.
+
+Every protected request checks the Clerk session and the local binding.
+If Clerk is unreachable the app returns 503. Keep unsaved edits open and retry.
+The worker can still deliver accepted claims. If logout cannot reach Clerk,
+the site invalidates the member’s local sessions. Finish signing out of Clerk
+before leaving a shared device.
 
 ## Delivery recovery
 

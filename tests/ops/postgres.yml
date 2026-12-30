@@ -11,3 +11,8 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
       interval: 2s
       retries: 15
+  app:
+    environment:
+      PUBLIC_ORIGIN: https://localhost
+      CLERK_PUBLISHABLE_KEY: pk_test_dGVzdC5jbGVyay5pbnZhbGlkJA  # gitleaks:allow base64 of test.clerk.invalid$
+      CLERK_SECRET_KEY: sk_test_fixture

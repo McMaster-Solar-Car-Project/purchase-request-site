@@ -1,8 +1,0 @@
-{
-    auto_https disable_redirects
-    skip_install_trust
-}
-localhost {
-    tls internal
-    reverse_proxy app:8000
-}

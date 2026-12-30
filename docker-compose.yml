@@ -17,6 +17,9 @@ services:
       PORT: "8000"
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL for the app and migrations}
       SESSION_SECRET: ${SESSION_SECRET:-}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://localhost}
+      CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
       SESSIONS_ROOT: &sessions-root ${SESSIONS_ROOT:-/app/sessions}
       GOOGLE_SHEET_ID: ${GOOGLE_SHEET_ID:-}
       GOOGLE_TEST_DRIVE_FOLDER_ID: ${GOOGLE_TEST_DRIVE_FOLDER_ID:-}
@@ -44,7 +47,9 @@ services:
     command: ["python", "-m", "src.worker"]
     env_file:
       - .env
-    environment: *runtime
+    environment:
+      !!merge <<: *runtime
+      CLERK_SECRET_KEY: ""
     volumes: *private-files
     restart: unless-stopped
     stop_grace_period: 5m

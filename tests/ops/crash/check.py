@@ -11,7 +11,6 @@ import requests
 from openpyxl import load_workbook
 
 from src.core.business_time import business_time
-from src.core.identity import hasher
 from src.core.settings import get_settings
 from src.db.models import (
     DeliveryAudit,
@@ -29,7 +28,6 @@ assert get_settings().is_testing
 ORIGIN = "http://127.0.0.1:8000"
 FAKE = "http://fake:8181"
 EMAIL = "synthetic@example.com"
-PASSWORD = "synthetic password only"
 DRAFT_ID = "a7d8cfe9-0bd4-495b-83b7-7ec3cb542133"
 
 
@@ -59,11 +57,15 @@ def post():
 
         login = http.post(
             ORIGIN + "/login",
-            data={"csrf_token": token("/login"), "email": EMAIL, "password": PASSWORD},
+            data={"csrf_token": token("/login")},
+            headers={
+                "Authorization": "Bearer "
+                + http.get(ORIGIN + "/fixture/token/1", timeout=5).json()["token"]
+            },
             timeout=5,
             allow_redirects=False,
         )
-        assert login.headers["Location"] == "/home"
+        assert login.status_code == 204
         data = {
             "csrf_token": token("/dashboard"),
             "draft_owner_id": "1",
@@ -126,11 +128,9 @@ def start():
                 email=EMAIL,
                 login_email=EMAIL,
                 enabled=True,
-                email_verified=True,
                 personal_email="pay@example.com",
                 team="Test",
                 address="123 Test",
-                password_hash=hasher.hash(PASSWORD),
                 signature_data=b64decode(
                     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yY6kAAAAASUVORK5CYII="
                 ),

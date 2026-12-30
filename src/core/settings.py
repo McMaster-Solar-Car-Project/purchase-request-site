@@ -1,3 +1,5 @@
+import re
+from base64 import b64decode
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -78,14 +80,31 @@ class Settings(BaseSettings):
     )
 
     public_origin: str = Field(default="https://localhost", alias="PUBLIC_ORIGIN")
-    smtp_host: str = Field(default="", alias="SMTP_HOST")
-    smtp_port: int = Field(default=587, ge=1, le=65535, alias="SMTP_PORT")
-    smtp_security: Literal["starttls", "ssl", "plain"] = Field(
-        default="starttls", alias="SMTP_SECURITY"
-    )
-    smtp_username: str = Field(default="", alias="SMTP_USERNAME")
-    smtp_password: SecretStr | None = Field(default=None, alias="SMTP_PASSWORD")
-    mail_from: str = Field(default="", alias="MAIL_FROM")
+    clerk_publishable_key: str = Field(default="", alias="CLERK_PUBLISHABLE_KEY")
+    clerk_secret_key: SecretStr = Field(default=SecretStr(""), alias="CLERK_SECRET_KEY")
+
+    @property
+    def clerk_issuer(self) -> str:
+        """Clerk encodes the Frontend API hostname and a trailing $ in the key."""
+        try:
+            encoded = self.clerk_publishable_key.split("_", 2)[2]
+            host = b64decode(encoded + "=" * (-len(encoded) % 4), validate=True).decode(
+                "ascii"
+            )
+            if re.fullmatch(r"[a-z0-9-]+(?:[.][a-z0-9-]+)+[$]", host):
+                return "https://" + host[:-1]
+        except (IndexError, ValueError):
+            pass
+        raise ValueError("Invalid CLERK_PUBLISHABLE_KEY")
+
+    def require_clerk(self) -> None:
+        kind = "live" if self.is_production else "test"
+        if not (
+            self.clerk_publishable_key.startswith(f"pk_{kind}_")
+            and self.clerk_secret_key.get_secret_value().startswith(f"sk_{kind}_")
+            and self.clerk_issuer
+        ):
+            raise ValueError(f"Set {kind} CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY")
 
     google_sheet_id: str = Field(default="", alias="GOOGLE_SHEET_ID")
     google_drive_folder_id: str = Field(
@@ -147,14 +166,21 @@ class Settings(BaseSettings):
     def _require_expected_env_fields(self) -> "Settings":
         origin = urlsplit(self.public_origin)
         if (
-            origin.scheme != "https"
+            (
+                origin.scheme != "https"
+                and not (
+                    self.is_testing
+                    and origin.scheme == "http"
+                    and origin.hostname in {"localhost", "127.0.0.1"}
+                )
+            )
             or not origin.hostname
             or origin.username is not None
             or origin.path
             or origin.query
             or origin.fragment
             or not self.public_origin.isascii()
-            or self.public_origin != f"https://{origin.netloc}"
+            or self.public_origin != f"{origin.scheme}://{origin.netloc}"
             or "\\" in self.public_origin
             or any(c.isspace() for c in self.public_origin)
             or origin.port == 0
@@ -180,15 +206,8 @@ class Settings(BaseSettings):
                     "SESSION_SECRET must be at least 32 characters and must not use "
                     "the example value"
                 )
-            if not self.smtp_host.strip() or not self.mail_from.strip():
-                raise ValueError("Configure SMTP_HOST and MAIL_FROM in production")
-            if bool(self.smtp_username) != bool(self.smtp_password):
-                raise ValueError("Configure both SMTP_USERNAME and SMTP_PASSWORD")
-            if (
-                self.public_origin == "https://localhost"
-                or self.smtp_security == "plain"
-            ):
-                raise ValueError("Set PUBLIC_ORIGIN and use secure SMTP in production")
+            if self.public_origin == "https://localhost":
+                raise ValueError("Set PUBLIC_ORIGIN in production")
         if self.max_submission_upload_bytes < self.max_upload_file_bytes:
             raise ValueError(
                 "MAX_SUBMISSION_UPLOAD_BYTES must be at least MAX_UPLOAD_FILE_BYTES"

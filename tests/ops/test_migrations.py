@@ -77,7 +77,7 @@ def assert_current(db):
     with db.connect() as conn:
         assert conn.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalars().all() == ["0004_claim_drafts"]
+        ).scalars().all() == ["0005_clerk"]
     command.check(CONFIG)
 
 
@@ -92,18 +92,15 @@ def test_verified_adoption_and_repeat(legacy):
     before = rows(legacy)
     assert tuple(row.status for row in before[1]) == STATUSES
     command.upgrade(CONFIG, "head")
-    with legacy.connect() as conn:
-        first = conn.scalar(sa.select(User.password_hash))
     command.upgrade(CONFIG, "head")
-    from src.core.identity import verify_password
-
-    assert first and first.startswith("$argon2id$") and verify_password(first, "unused")
     with legacy.connect() as conn:
-        assert first == conn.scalar(sa.select(User.password_hash))
-        assert not conn.scalar(sa.select(User.email_verified))
-    assert "password" not in {
+        assert conn.scalar(sa.select(User.clerk_user_id)) is None
+        assert not conn.scalar(sa.select(User.enabled))
+        assert conn.scalar(sa.select(User.session_version)) == 2
+    assert not sa.inspect(legacy).has_table("account_links")
+    assert {"password", "password_hash", "email_verified"}.isdisjoint(
         column["name"] for column in sa.inspect(legacy).get_columns("users")
-    }
+    )
     assert_current(legacy)
     assert rows(legacy) == before
 
@@ -166,7 +163,7 @@ def test_shared_legacy_credentials_and_ambiguous_contacts_require_club_invite(le
         assert not conn.scalar(
             sa.select(sa.func.count())
             .select_from(User)
-            .where(User.enabled | User.email_verified)
+            .where(User.enabled | User.clerk_user_id.is_not(None))
         )
         assert (
             conn.scalar(
@@ -179,58 +176,34 @@ def test_shared_legacy_credentials_and_ambiguous_contacts_require_club_invite(le
     assert rows(legacy) == before
 
 
-def test_simultaneous_resets_only_commit_once(db, monkeypatch):
+def test_concurrent_approvals_bind_only_once(legacy):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
+    from fastapi import HTTPException
     from sqlalchemy.orm import Session
 
-    from src.core.identity import verify_password
-    from src.services import account_mail, accounts
+    from src.services.accounts import Identity, authorize
 
     command.upgrade(CONFIG, "head")
-    monkeypatch.setattr(account_mail, "notify", lambda *_: None)
-    with Session(db) as session:
-        user = User(
-            name="Concurrent",
-            email="finance@example.org",
-            login_email="login@example.org",
-            enabled=True,
-            email_verified=True,
-            personal_email="other@example.org",
-            team="Test",
-            address="123",
-        )
-        session.add(user)
-        session.flush()
-        token = accounts.issue_link(session, user, "reset", "login@example.org")
     barrier = Barrier(2)
-    lock = accounts.locked_user
 
-    def synchronized_lock(session, user_id):
-        barrier.wait(timeout=10)
-        return lock(session, user_id)
-
-    monkeypatch.setattr(accounts, "locked_user", synchronized_lock)
-
-    def consume(index):
-        password = f"synthetic new password {index}"
-        with Session(db) as session:
+    def link(number):
+        with Session(legacy) as session:
+            identity = Identity(
+                f"user_{number}", f"sess_{number}", "test@example.org", 427
+            )
+            barrier.wait(timeout=5)
             try:
-                accounts.consume_link(session, "reset", token, password, password)
-            except ValueError as exc:
-                assert str(exc) == accounts.INVALID_LINK
+                return authorize(session, identity)
+            except HTTPException as exc:
+                assert exc.status_code == 403
                 return None
-        return password
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        winners = [outcome for outcome in pool.map(consume, range(2)) if outcome]
-    assert len(winners) == 1
-    with Session(db) as session:
-        assert verify_password(
-            session.scalar(sa.select(User.password_hash)), winners[0]
-        )
-        assert session.scalar(sa.select(User.session_version)) == 2
+        outcomes = list(pool.map(link, range(2)))
+    assert outcomes.count((427, 2)) == 1
+    assert outcomes.count(None) == 1
 
 
 def test_existing_queue_unchanged_by_running_drafts(legacy):
@@ -266,3 +239,23 @@ def test_existing_queue_unchanged_by_running_drafts(legacy):
     with legacy.connect() as conn:
         assert conn.execute(sa.select(Reimbursement)).all() == queue
         assert not conn.execute(sa.select(ClaimDraft)).all()
+
+
+def test_clerk_cutover_from_populated_account_schema(legacy):
+    command.upgrade(CONFIG, "0004_claim_drafts")
+    before = rows(legacy)
+    with legacy.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE users SET email_verified=true, session_version=7, enabled=true"
+        )
+        conn.exec_driver_sql("""INSERT INTO account_links (digest,user_id,purpose,target,expires_at)
+                                VALUES ('sample',427,'reset','test@example.org',now()+interval '10 minutes')""")
+    command.upgrade(CONFIG, "head")
+    command.upgrade(CONFIG, "head")
+    assert_current(legacy)
+    assert rows(legacy) == before
+    assert not sa.inspect(legacy).has_table("account_links")
+    with legacy.connect() as conn:
+        assert conn.execute(
+            sa.select(User.id, User.session_version, User.enabled, User.clerk_user_id)
+        ).one() == (427, 8, False, None)

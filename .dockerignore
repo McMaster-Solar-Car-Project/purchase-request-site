@@ -70,3 +70,5 @@ img/
 node_modules/
 src/static/css/output.css
 .coverage
+
+.clerk/

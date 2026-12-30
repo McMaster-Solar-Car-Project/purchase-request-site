@@ -49,15 +49,12 @@ class User(Base):
     personal_email: Mapped[str] = mapped_column(String(255), nullable=False)
     address: Mapped[str] = mapped_column(Text, nullable=False)
     team: Mapped[str] = mapped_column(String(100), nullable=False)
-    login_email: Mapped[str | None] = mapped_column(String(255), unique=True)
-    email_verified: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default="false"
-    )
+    clerk_user_id: Mapped[str | None] = mapped_column(String(255), unique=True)
+    login_email: Mapped[str | None] = mapped_column(String(255))
     enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false"
     )
     session_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
-    password_hash: Mapped[str | None] = mapped_column(Text)
     signature_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=True)
     void_cheque: Mapped[bytes] = mapped_column(LargeBinary, nullable=True)
 
@@ -95,25 +92,6 @@ class DraftSubmission(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
-
-
-class AccountLink(Base):
-    """The latest outstanding grant of each kind. Never store the bearer value."""
-
-    __tablename__ = "account_links"
-    __table_args__ = (
-        UniqueConstraint("user_id", "purpose", name="uq_account_links_user_purpose"),
-        CheckConstraint(
-            "purpose IN ('invite', 'enroll', 'email', 'reset')",
-            name="account_link_purpose",
-        ),
-    )
-
-    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    purpose: Mapped[str] = mapped_column(String(12))
-    target: Mapped[str] = mapped_column(String(255))
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Reimbursement(Base):

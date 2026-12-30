@@ -23,6 +23,8 @@ dependencies = [
     "google-api-python-client>=2.184.0",
     "httplib2>=0.32.1",
     "google-auth-httplib2>=0.4.4",
+    "clerk-backend-api>=7.3.0",
+    "httpx>=0.28.1,<1",
 ]
 
 [dependency-groups]

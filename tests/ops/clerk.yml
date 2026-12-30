@@ -1,0 +1,6 @@
+services:
+  app:
+    command: ["python", "-m", "uvicorn", "fixture_app:app", "--host", "0.0.0.0", "--no-access-log"]
+    volumes:
+      - ./clerk_stub.py:/app/clerk_stub.py:ro
+      - ./fixture_app.py:/app/fixture_app.py:ro
