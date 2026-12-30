@@ -146,7 +146,7 @@ export function review(state) {
     const user = state.profile;
     append(profile, "h2", user.name + " · " + user.team);
     append(profile, "p", user.address);
-    append(profile, "p", "Finance contact · " + user.email);
+    append(profile, "p", "McMaster Email · " + user.email);
     append(profile, "p", "E-transfer · " + user.transfer);
     append(profile, "p", "Your saved signature and void cheque will be included.");
     write(root, "#review-total", `$${state.total} CAD`);

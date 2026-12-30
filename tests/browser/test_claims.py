@@ -359,7 +359,7 @@ def test_console_member_setup_and_return(browser, app_origin):
         page.get_by_role("link", name="Complete profile").click()
         assert page.locator("#name").input_value() == ""
         page.locator("#name").fill("Console member")
-        page.locator("#email").fill("finance@example.org")
+        page.get_by_label("McMaster Email").fill("finance@example.org")
         page.locator("#personal_email").fill("payments@example.org")
         page.locator("#address").fill("123 Test Street")
         page.locator("#team").select_option("Firmware")
@@ -474,6 +474,10 @@ def details(card, vendor, price, usd=False):
 def submit(page):
     page.locator("#review").click()
     page.locator("#review-profile").get_by_text("Member 1", exact=False).wait_for()
+    assert (
+        "McMaster Email · user1@example.org"
+        in page.locator("#review-profile").inner_text()
+    )
     amount = page.locator("#review-total").inner_text()
     page.locator("#submit").click()
     page.wait_for_url("**/success?submission_id=*")
