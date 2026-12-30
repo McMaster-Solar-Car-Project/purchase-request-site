@@ -42,29 +42,29 @@ input::-webkit-datetime-edit-day-field {
 
 :root {
   color-scheme: dark;
-  --font-display: "Archivo", sans-serif;
-  --font-body: "Public Sans", sans-serif;
+  --font-display: "Archivo", var(--font-body);
+  --font-body: "Public Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", monospace;
-  --page-bg: #10110f;
-  --surface: rgba(24, 25, 23, 0.94);
-  --surface-strong: #1e211d;
-  --surface-soft: #282b26;
-  --surface-quiet: rgba(0, 0, 0, 0.16);
-  --ink: #f8f2dc;
-  --muted: #c6bfa9;
-  --subtle: #afa68e;
-  --line: rgba(248, 242, 220, 0.18);
-  --line-strong: rgba(248, 242, 220, 0.34);
+  --page-bg: #111311;
+  --surface: #1b1e1b;
+  --surface-strong: #202420;
+  --surface-soft: #282d28;
+  --surface-quiet: #171a17;
+  --ink: #f7f6ef;
+  --muted: #b8beb5;
+  --subtle: #a2aa9e;
+  --line: #363b35;
+  --line-strong: #535b51;
   --accent: #f2b84b;
   --accent-cool: #56d6d0;
   --danger: #ff7661;
   --success: #73d99d;
   --warning: #f2b84b;
-  --field-bg: rgba(255, 255, 255, 0.07);
-  --field-border: rgba(248, 242, 220, 0.36);
-  --radius: 8px;
-  --radius-sm: 6px;
-  --shadow: 0 22px 60px rgba(0, 0, 0, 0.3);
+  --field-bg: #161916;
+  --field-border: #545c51;
+  --radius: 14px;
+  --radius-sm: 8px;
+  --content-width: 1160px;
 }
 
 input[type="number"]::-webkit-outer-spin-button,
@@ -81,11 +81,7 @@ input[type="number"] {
 .app-page {
   min-height: 100vh;
   margin: 0;
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.04) 0 1px, transparent 1px 70px),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 70px),
-    linear-gradient(135deg, rgba(242, 184, 75, 0.08), transparent 38%, rgba(81, 211, 199, 0.08)),
-    var(--page-bg);
+  background: var(--page-bg);
   color: var(--ink);
   font-family: var(--font-body);
   line-height: 1.45;
@@ -97,13 +93,13 @@ input[type="number"] {
 }
 
 .app-shell {
-  width: min(94vw, 1500px);
+  width: min(92%, var(--content-width));
   margin: 0 auto;
-  padding: 42px 0 64px;
+  padding: 32px 0 64px;
 }
 
 .narrow-shell {
-  width: min(92vw, 980px);
+  width: min(92%, 880px);
 }
 
 .auth-page,
@@ -126,11 +122,8 @@ input[type="number"] {
 .main-menu-shell {
   display: grid;
   width: min(92vw, 820px);
-  min-height: 100vh;
-  min-height: 100dvh;
-  align-content: center;
-  gap: 1rem;
-  padding: 32px 0;
+  gap: 1.25rem;
+  padding-block: 4rem;
 }
 
 .status-shell {
@@ -141,12 +134,11 @@ input[type="number"] {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow);
 }
 
 .status-card,
 .form-card {
-  padding: 1.15rem;
+  padding: 1.5rem;
 }
 
 .auth-card,
@@ -266,26 +258,9 @@ h4 {
   font-size: clamp(2.25rem, 5vw, 3.25rem);
 }
 
-.page-header h1 {
-  font-size: clamp(2rem, 4.2vw, 3rem);
-  letter-spacing: -0.025em;
-  text-wrap: balance;
-}
-
-.main-menu-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 1rem;
-  align-items: end;
-  padding-bottom: 0.5rem;
-}
-
-.main-menu-heading {
-  min-width: 0;
-}
-
+.page-header h1,
 .main-menu-header h1 {
-  font-size: clamp(1.85rem, 4.2vw, 3rem);
+  font-size: 2rem;
   letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
@@ -320,15 +295,12 @@ h4 {
 }
 
 .page-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 1rem;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  margin-bottom: 1.1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: linear-gradient(90deg, rgba(242, 184, 75, 0.12), rgba(81, 211, 199, 0.06));
-  padding: 1rem;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1.5rem;
 }
 
 .action-bar,
@@ -357,15 +329,13 @@ h4 {
   transition:
     background-color 180ms ease,
     border-color 180ms ease,
-    color 180ms ease,
-    transform 180ms ease,
-    box-shadow 180ms ease;
+    color 180ms ease;
 }
 
 .button:hover:enabled,
 a.button:hover {
-  border-color: currentColor;
-  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--button-bg, var(--surface)) 91%, white);
+  border-color: var(--accent);
 }
 
 .app-page :is(a, button):focus-visible {
@@ -376,7 +346,6 @@ a.button:hover {
 .button:disabled {
   cursor: not-allowed;
   opacity: 0.52;
-  transform: none;
 }
 
 .button--primary {
@@ -392,4 +361,88 @@ a.button:hover {
 
 .button--full {
   width: 100%;
+}
+
+::selection {
+  color: var(--page-bg);
+  background: var(--accent);
+}
+
+.settings-page .auth-shell {
+  margin: 2rem auto;
+}
+
+.site-header {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-quiet);
+}
+
+.site-bar, .brand, .site-nav, .site-actions, .site-nav a, .site-actions a {
+  display: flex;
+  align-items: center;
+}
+
+.site-bar {
+  width: min(92%, var(--content-width));
+  margin: auto;
+  min-height: 4.25rem;
+  gap: 2.5rem;
+}
+
+.brand {
+  gap: 0.625rem;
+  letter-spacing: -0.025em;
+  font: 800 1.0625rem var(--font-display);
+  min-height: 44px;
+}
+
+.brand svg, .site-nav [aria-current], .site-actions [aria-current] {
+  color: var(--accent);
+}
+
+.site-nav, .site-actions {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.site-nav {
+  gap: 1.75rem;
+  align-self: stretch;
+}
+
+.site-nav a {
+  height: 100%;
+  min-height: 44px;
+  border-block: 2px solid transparent;
+}
+
+.site-nav a[aria-current] {
+  border-bottom-color: currentColor;
+}
+
+.site-actions {
+  margin-left: auto;
+  gap: 0.5rem;
+}
+
+.site-actions a {
+  min-width: 44px;
+  min-height: 44px;
+  gap: 0.5rem;
+  justify-content: center;
+}
+
+.site-actions a span { margin-right: 1rem; }
+@media (max-width: 1020px) {
+  .site-actions a span { display: none; }
+}
+
+.site-actions button {
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.site-actions :is(button, a):hover, .site-nav a:hover, .brand:hover {
+  color: var(--ink);
 }

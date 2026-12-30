@@ -359,7 +359,7 @@ def test_console_member_setup_and_return(browser, app_origin):
         page.get_by_role("link", name="Complete profile").click()
         assert page.locator("#name").input_value() == ""
         page.locator("#name").fill("Console member")
-        page.locator("#email").fill("finance@example.org")
+        page.get_by_label("McMaster Email").fill("finance@example.org")
         page.locator("#personal_email").fill("payments@example.org")
         page.locator("#address").fill("123 Test Street")
         page.locator("#team").select_option("Firmware")
@@ -474,6 +474,10 @@ def details(card, vendor, price, usd=False):
 def submit(page):
     page.locator("#review").click()
     page.locator("#review-profile").get_by_text("Member 1", exact=False).wait_for()
+    assert (
+        "McMaster Email · user1@example.org"
+        in page.locator("#review-profile").inner_text()
+    )
     amount = page.locator("#review-total").inner_text()
     page.locator("#submit").click()
     page.wait_for_url("**/success?submission_id=*")
@@ -674,6 +678,41 @@ def test_lost_responses_and_upload_recovery(browser, app_origin):
     page.get_by_role("link", name="Claim history").click()
     assert page.locator(".history-row").count() == 1
     page.context.close()
+
+
+def test_receipt_shortcuts_and_navigation_save(browser, app_origin):
+    page = device(browser, app_origin, 4, True)
+    try:
+        page.set_viewport_size({"width": 320, "height": 700})
+        first = add(page)
+        details(first, "A long vendor " + "X" * 55, "109")
+        attach(first, name="X" * 65 + ".pdf")
+        saved(page)
+        second = add(page)
+        assert first.evaluate("el => el.open")
+        second.locator("summary").press("Space")
+        finish = page.get_by_role("button", name="Finish receipt 2")
+        assert finish.evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+        finish.press("Enter")
+        vendor = second.locator('[data-field="vendor_name"]')
+        page.wait_for_function("document.activeElement.dataset.field === 'vendor_name'")
+        assert vendor.get_attribute("aria-invalid") == "true"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        details(second, "Parts", "42")
+        attach(second)
+        saved(page)
+        page.get_by_role("button", name="Review claim").click()
+        page.get_by_role("button", name="Edit receipt 2").click()
+        assert vendor.evaluate("el => el === document.activeElement")
+        vendor.fill("Updated parts")
+        page.get_by_role("link", name="Claim history").click()
+        page.wait_for_url("**/submissions")
+        page.get_by_role("link", name="Current draft").click()
+        ready(page)
+        second.locator("summary").press("Enter")
+        assert vendor.input_value() == "Updated parts"
+    finally:
+        page.context.close()
 
 
 def test_currency_precision_and_upload_rejection(other_member, app_origin):

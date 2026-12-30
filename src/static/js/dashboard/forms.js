@@ -21,11 +21,13 @@ function fieldKey(input) {
 }
 
 export function render(state, open) {
+    const expanded = new Set([...list.querySelectorAll("details[open]")].map(card => card.dataset.id));
+    const touched = new Set([...list.querySelectorAll("[data-touched]")].map(input => input.id));
     list.replaceChildren();
     state.invoices.forEach((invoice, i) => {
         const card = template("purchase");
         card.dataset.id = invoice.id;
-        card.open = invoice.id === open;
+        card.open = invoice.id === open || expanded.has(invoice.id);
         write(card, ".ordinal", String(i + 1).padStart(2, "0"));
         for (const item of invoice.items) {
             const line = template("line");
@@ -35,6 +37,7 @@ export function render(state, open) {
         for (const input of card.querySelectorAll("input,select")) {
             const key = fieldKey(input);
             input.id = `entry-${invoice.id}-${key}`;
+            if (touched.has(input.id)) input.dataset.touched = "true";
             if (input.type === "date") input.max = root.dataset.today;
             const error = input.closest("label").querySelector(".field-error");
             if (error) {
@@ -92,11 +95,17 @@ export function refresh(state) {
     write(root, "#total", state.total);
     root.querySelector("#progress").value = state.total;
     const below = Number(state.remaining) > 0;
-    write(root, "#remaining", below ? `$${state.remaining} CAD to reach the minimum` : "Minimum reached");
-    write(root, ".compact-total", `$${state.total} CAD · ${below ? `$${state.remaining} to go` : "Minimum reached"}`);
-    const missing = Object.values(state.previews).filter(p => Object.keys(p.errors).length).length;
-    const incomplete = missing === 1 ? "1 receipt needs attention." : `${missing} receipts need attention.`;
-    write(root, "#readiness", missing ? incomplete : "");
+    write(root, "#remaining", below ? `$${state.remaining} CAD to go` : "Minimum reached");
+    root.querySelector(".claim-total").classList.toggle("reached", !below);
+    const incomplete = state.invoices.filter(p => Object.keys(state.previews[p.id].errors).length);
+    write(root, "#readiness", count ? `${count - incomplete.length} of ${count} ${count === 1 ? "receipt" : "receipts"} complete` : "");
+    const finish = root.querySelector("#finish");
+    finish.hidden = !incomplete.length;
+    if (incomplete.length) {
+        finish.dataset.target = incomplete[0].id;
+        finish.textContent = `Finish receipt ${state.invoices.indexOf(incomplete[0]) + 1}`;
+    }
+    root.querySelector("#review").hidden = !finish.hidden;
     root.querySelector("#review").disabled = !state.ready;
     root.querySelector("#add").disabled = count >= Number(root.dataset.maxForms);
     root.querySelector(".ledger-footer").hidden = !state.id;
@@ -105,13 +114,14 @@ export function refresh(state) {
         const invoice = state.invoices.find(p => p.id === card.dataset.id);
         const summary = state.previews[invoice.id];
         write(card, ".vendor", invoice.vendor_name.trim() || "New receipt");
-        write(card, ".when", (invoice.purchase_date || "Date missing") + " · " + invoice.currency);
-        write(card, ".amount", summary.amount ? `$${summary.amount} CAD` : "Amount missing");
+        write(card, ".when", [invoice.purchase_date, invoice.currency === "USD" && "USD"].filter(Boolean).join(" · "));
+        write(card, ".amount", summary.amount ? `$${summary.amount} CAD` : "");
         write(card, ".line-sum", summary.subtotal ? `Item subtotal  $${summary.subtotal} ${invoice.currency}` : "");
         const issue = summary.errors;
         const complete = !Object.keys(issue).length;
         const evidence = [issue.receipt, issue.proof].filter(Boolean).join(" ");
-        write(card, ".completion", complete ? "Complete" : "Incomplete · " + (evidence || Object.values(issue)[0]));
+        const started = invoice.vendor_name.trim() || invoice.purchase_date || summary.amount || !issue.receipt;
+        write(card, ".completion", complete ? "Complete" : started ? evidence || Object.values(issue)[0] : "In progress");
         card.classList.toggle("complete", complete);
         errors(card, state);
     }
@@ -129,7 +139,13 @@ export function review(state) {
     state.invoices.forEach((p, i) => {
         const article = append(section, "article", "");
         article.className = "review-line";
-        append(article, "h2", `${i+1}. ${p.vendor_name} · $${state.previews[p.id].amount} CAD`);
+        const heading = append(article, "div", "");
+        heading.className = "claim-tools";
+        append(heading, "h2", `${i+1}. ${p.vendor_name} · $${state.previews[p.id].amount} CAD`);
+        const edit = append(heading, "button", "Edit");
+        edit.className = "text-button";
+        edit.dataset.receipt = p.id;
+        edit.setAttribute("aria-label", `Edit receipt ${i+1} from ${p.vendor_name}`);
         append(article, "p", `${p.purchase_date} · ${p.currency}`);
         const items = append(article, "ul", "");
         for (const line of p.items) append(items, "li", `${line.name} · ${line.usage} · ${line.quantity} × $${line.price} ${p.currency}`);
@@ -146,7 +162,7 @@ export function review(state) {
     const user = state.profile;
     append(profile, "h2", user.name + " · " + user.team);
     append(profile, "p", user.address);
-    append(profile, "p", "Finance contact · " + user.email);
+    append(profile, "p", "McMaster Email · " + user.email);
     append(profile, "p", "E-transfer · " + user.transfer);
     append(profile, "p", "Your saved signature and void cheque will be included.");
     write(root, "#review-total", `$${state.total} CAD`);

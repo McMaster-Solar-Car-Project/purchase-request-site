@@ -1,15 +1,15 @@
 {% extends "base.html" %}
+{% set member_page = "draft" %}
 {% from "_invoice_form.html" import purchase, line_item %}
 {% block title %}Current draft | Purchase requests{% endblock %}
 {% block body %}
 <main class="app-shell claims">
     <header class="page-header">
         <h1 id="claim-title" tabindex="-1">Current draft</h1>
-        <nav class="action-bar" aria-label="Account">
-            <a class="button button--secondary" href="/submissions">Claim history</a>
-            <a class="button button--secondary" href="/home">Home</a>
-            {% include "_logout.html" %}
-        </nav>
+        {% if profile_is_complete %}
+        <span id="draft-status" role="status">Opening your draft…</span>
+        <button id="back" class="text-button" hidden>Back to draft</button>
+        {% endif %}
     </header>
     {% if not profile_is_complete %}
     <section class="app-card status-card">
@@ -33,11 +33,11 @@
         <div id="editor" class="claim-layout" inert>
             <section class="claim-ledger" aria-label="Purchases">
                 <div class="claim-tools ledger-heading">
-                    <div><h2>Receipts <span id="count">0</span></h2>
-                        <span id="draft-status" role="status" aria-live="polite">Opening your draft…</span>
-                    </div>
-                    <button id="add" class="button button--primary"><span aria-hidden="true">＋</span> Add receipt</button>
-                    <span class="compact-total" aria-hidden="true"></span>
+                    <h2>Receipts <small><span id="count">0</span> / {{ max_forms }}</small></h2>
+                    <button id="add" class="button button--primary">
+                        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 3v14m-7-7h14"/></svg>
+                        Add receipt
+                    </button>
                 </div>
                 <div id="empty" hidden>
                     <svg width="72" height="78" viewBox="0 0 72 78" fill="none" aria-hidden="true">
@@ -45,45 +45,46 @@
                         <path d="M23 23h26M23 32h15m6 0h5M23 41h15m6 0h5M23 51h26" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
                     </svg>
                     <h3>Start with a receipt</h3>
-                    <p>Choose <strong>Add receipt</strong> to upload a photo or PDF and enter your purchases.</p>
+                    <p>Add each purchase with its receipt. We’ll save your draft as you go.</p>
                 </div>
                 <div id="purchases"></div>
                 <div class="claim-tools ledger-footer" hidden>
+                    <span class="limit">PDF, PNG, JPEG or GIF · {{ batch_limit }} in total per draft</span>
                     <button id="discard" class="text-button danger">Discard draft</button>
                 </div>
             </section>
             <aside class="claim-side">
                 <section class="claim-total" aria-label="Claim total">
-                    <p class="eyebrow">Running total</p>
+                    <h2>Claim total</h2>
                     <p class="sum">$<span id="total">0.00</span> <small>CAD</small></p>
                     <progress id="progress" max="{{ minimum_total_cad_amount or 1 }}" value="0" aria-label="Progress towards minimum"></progress>
                     <p id="remaining" aria-live="polite"></p>
-                    <p class="limit">Submit at least ${{ minimum_total_cad_amount }} CAD across up to {{ max_forms }} receipts.</p>
-                    <button class="button button--primary button--full" id="review" aria-describedby="remaining readiness" disabled>Review claim <span aria-hidden="true">→</span></button>
+                    <p class="limit">Submit at least ${{ minimum_total_cad_amount }} CAD.</p>
                     <p id="readiness"></p>
+                    <button id="finish" class="button button--secondary button--full" aria-describedby="readiness" hidden></button>
+                    <button class="button button--primary button--full" id="review" aria-describedby="remaining readiness" disabled>Review claim</button>
                 </section>
                 <section class="claim-owner">
-                    <p class="eyebrow">Claimant</p>
-                    <h3>{{ user.name }}</h3>
+                    <div class="claim-tools"><h3>Claimant</h3><a href="/edit-profile">Edit profile</a></div>
+                    <strong>{{ user.name }}</strong>
                     <p>{{ user.team }} · {{ user.email }}</p>
-                    <a href="/edit-profile">Edit profile</a>
                 </section>
             </aside>
         </div>
         <section id="check" hidden>
-            <p class="history-note">Check the amounts, supporting files and contact details. You cannot edit a submitted claim.</p>
+            <p class="history-note">Check the amounts, attachments and contact details before you submit.</p>
             <div class="claim-layout">
                 <div><div id="review-purchases"></div><section class="claim-owner" id="review-profile"></section></div>
                 <div class="claim-total">
                     <h2>Claim total</h2>
                     <p class="sum" id="review-total"></p>
                     <button id="submit" class="button button--primary button--full">Submit claim</button>
-                    <button id="back" class="text-button button--full">Back to draft</button>
+                    <p class="limit">You can’t edit a submitted claim.</p>
                 </div>
             </div>
         </section>
     </div>
-    <template id="purchase-template">{{ purchase(file_limit,batch_limit) }}</template>
+    <template id="purchase-template">{{ purchase(file_limit) }}</template>
     <template id="line-template">{{ line_item() }}</template>
     {% endif %}
 </main>

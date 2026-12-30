@@ -339,7 +339,8 @@ def test_pages_ignore_query_email(pipeline, page):
         assert "at least $125.50" in response.text
         assert 'data-minimum-total-cents="12550"' in response.text
     else:
-        assert 'href="/dashboard"' not in response.text
+        assert 'href="/dashboard"' in response.text
+        assert 'href="/edit-profile" aria-current="page"' in response.text
 
 
 def test_dashboard_shows_configured_upload_limits(pipeline):

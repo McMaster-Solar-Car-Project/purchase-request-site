@@ -13,6 +13,7 @@
 </head>
 
 <body class="{% block body_class %}app-page{% endblock %}">
+    {% if member_page %}{% include "_navigation.html" %}{% endif %}
     {% block body %}{% endblock %}
     {% block scripts %}{% endblock %}
 </body>

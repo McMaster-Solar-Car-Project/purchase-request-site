@@ -2,7 +2,6 @@ import { request } from "./api.js";
 import { render, refresh, values } from "./forms.js";
 
 const $ = id => document.getElementById(id);
-const status = text => { $("draft-status").textContent = text; };
 
 export class DashboardAutosave {
     dirty = new Set();
@@ -16,7 +15,7 @@ export class DashboardAutosave {
             if (!event.target.dataset.field) return;
             this.dirty.add(event.target.closest("details"));
             $("review").disabled = true;
-            status("Saving…");
+            this.status("Saving…");
             clearTimeout(this.timer);
             this.timer = setTimeout(() => this.flush().catch(() => this.recover()), 320);
         });
@@ -32,7 +31,7 @@ export class DashboardAutosave {
         document.addEventListener("visibilitychange", () => {
             if (document.hidden && !this.failed && !this.busy) this.flush().catch(() => this.recover());
         });
-        for (const link of document.querySelectorAll('.page-header a, .claim-owner a')) {
+        for (const link of document.querySelectorAll('.site-header a, .claim-owner a')) {
             link.addEventListener("click", event => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
@@ -52,10 +51,15 @@ export class DashboardAutosave {
         });
     }
 
+    status(text, saved = false) {
+        $("draft-status").textContent = text;
+        $("draft-status").classList.toggle("saved", saved);
+    }
+
     show(state, open) {
         this.state = state;
         render(state, open);
-        status(state.id ? "Saved to your account" : "Changes save to your account");
+        this.status(state.id ? "Saved to your account" : "Autosave on", Boolean(state.id));
     }
 
     async drain() {
@@ -73,7 +77,7 @@ export class DashboardAutosave {
             }
         }
         refresh(this.state);
-        status("Saved to your account");
+        this.status("Saved to your account", true);
     }
 
     async flush() {
@@ -117,7 +121,7 @@ export class DashboardAutosave {
         this.failed = true;
         $("editor").inert = true;
         $("check").inert = true;
-        status("Save not confirmed");
+        this.status("Save not confirmed");
         const error = this.error;
         $("failure").textContent = error.status ? error.message : "Connection interrupted. Keep this tab open and retry to confirm your changes.";
         $("recovery").hidden = false;
@@ -139,7 +143,7 @@ export class DashboardAutosave {
             retry.onclick = () => {
                 this.unlock();
                 $("back").click();
-                status(this.dirty.size ? "Unsaved changes" : "Previous version kept");
+                this.status(this.dirty.size ? "Unsaved changes" : "Previous version kept");
             };
         } else if ([409, 404].includes(error.status) && this.state) {
             clearTimeout(this.timer);

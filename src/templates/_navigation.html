@@ -1,0 +1,32 @@
+<header class="site-header">
+    <div class="site-bar">
+        <a class="brand" href="/home" aria-label="McMaster Solar Car home">
+            <svg width="36" height="28" viewBox="0 0 36 28" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" aria-hidden="true">
+                <path d="M9 17a9 9 0 0 1 18 0Z" fill="currentColor" stroke="none"/>
+                <path d="M18 1v3M7 5l2 2m18 0 2-2M2 13l3 .8m26 0 3-.8M2 20h32M6 25h18"/>
+            </svg>
+            McMaster Solar Car
+        </a>
+        {% if member_page != "home" %}
+        <nav class="site-nav" aria-label="Main navigation">
+            {% for key, url, label in [
+                ("draft", "/dashboard", "Current draft"),
+                ("history", "/submissions", "Claim history"),
+                ("profile", "/edit-profile", "Profile")
+            ] %}
+            <a href="{{ url }}" {% if key == member_page %}aria-current="page"{% endif %}>{{ label }}</a>
+            {% endfor %}
+        </nav>
+        {% endif %}
+        <div class="site-actions">
+            <a href="/account" aria-label="Account settings" title="Account settings" {% if member_page == "account" %}aria-current="page"{% endif %}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3.25"/>
+                    <path d="m10 2-.7 2.3-2.1 1.2-2.4-.5-2 3.5L4.5 10v4l-1.7 1.5 2 3.5 2.4-.5 2.1 1.2L10 22h4l.7-2.3 2.1-1.2 2.4.5 2-3.5-1.7-1.5v-4l1.7-1.5-2-3.5-2.4.5-2.1-1.2L14 2Z"/>
+                </svg>
+                <span>Account settings</span>
+            </a>
+            {% include "_logout.html" %}
+        </div>
+    </div>
+</header>

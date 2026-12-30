@@ -30,6 +30,14 @@ $("discard").onclick = () => {
     if (confirm("Discard this entire saved draft? Submitted claims will stay in your history.")) change("", "DELETE");
 };
 
+$("finish").onclick = () => editor.run(async () => {
+    // A pending save may have completed this receipt or the entire draft.
+    if ($("finish").hidden) return $("review").disabled ? $("add") : $("review");
+    const card = cardFor($("finish").dataset.target);
+    card.open = true;
+    return errors(card, editor.state, true) || card.querySelector("summary");
+});
+
 list.addEventListener("focusout", event => {
     // Render messages on save or Done. Inserting them during pointer-down
     // can move the tapped control before the browser dispatches the click.
@@ -46,11 +54,14 @@ list.addEventListener("click", event => {
             change(path + "/items", "POST", row(), id, '.purchase-line:last-child [data-field="name"]');
             break;
         case "remove-line":
-            if (confirm("Remove this item?")) change(path + "/items/" + button.closest(".purchase-line").dataset.id, "DELETE", null, id);
+            if (confirm("Remove this item?")) change(path + "/items/" + button.closest(".purchase-line").dataset.id, "DELETE", null, id, '[data-action="add-line"]');
             break;
-        case "remove-file":
-            if (confirm("Remove this saved file?")) change(path + "/attachments/" + button.closest(".evidence").dataset.kind, "DELETE", null, id);
+        case "remove-file": {
+            const kind = button.closest(".evidence").dataset.kind;
+            const focus = kind === "proof" && card.querySelector('[data-field=currency]').value === "CAD" ? "receipt" : kind;
+            if (confirm("Remove this saved file?")) change(path + "/attachments/" + kind, "DELETE", null, id, `[data-kind="${focus}"] input`);
             break;
+        }
         case "remove":
             if (confirm("Remove this receipt, its items and attached files?")) change(path, "DELETE");
             break;
@@ -70,7 +81,7 @@ function upload(area, file) {
     const id = area.closest("details").dataset.id;
     editor.run(async () => {
         canUpload(file);
-        $("draft-status").textContent = "Uploading…";
+        editor.status("Uploading…");
         const body = new FormData();
         body.append("file", file);
         body.append("size", file.size);
@@ -99,7 +110,7 @@ for (const name of ["dragover","dragleave","drop"]) {
         area.querySelector("label").classList.toggle("drag", name === "dragover");
         if (name === "drop") {
             if (event.dataTransfer.files.length === 1) upload(area, event.dataTransfer.files[0]);
-            else $("draft-status").textContent = "Choose one file at a time.";
+            else editor.status("Choose one file at a time.");
         }
     });
 }
@@ -107,6 +118,8 @@ for (const name of ["dragover","dragleave","drop"]) {
 function showReview(enabled) {
     $("check").hidden = !enabled;
     $("editor").hidden = enabled;
+    $("back").hidden = !enabled;
+    $("draft-status").hidden = enabled;
     $("claim-title").textContent = enabled ? "Review claim" : "Current draft";
     document.title = $("claim-title").textContent + " | Purchase requests";
     $("claim-title").focus();
@@ -120,7 +133,17 @@ $("review").onclick = () => editor.run(async () => {
     review(saved);
     showReview(true);
 });
-$("back").onclick = () => showReview(false);
+$("back").onclick = () => {
+    if (!editor.busy && !editor.failed) showReview(false);
+};
+$("review-purchases").onclick = event => {
+    const edit = event.target.closest("[data-receipt]");
+    if (!edit || editor.busy || editor.failed) return;
+    showReview(false);
+    const card = cardFor(edit.dataset.receipt);
+    card.open = true;
+    card.querySelector('[data-field="vendor_name"]').focus();
+};
 $("submit").onclick = () => editor.run(async () => {
     const {id, revision} = editor.state;
     $("submit").textContent = "Submitting…";

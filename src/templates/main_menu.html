@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set member_page = "home" %}
 {% from "_components.html" import notice %}
 
 {% block body %}
@@ -10,11 +11,6 @@
                 {% if profile_is_complete %}<span>{{ user.name }}</span>{% endif %}
                 <span class="requester-email">Signed in as {{ login_email }}</span>
             </div>
-        </div>
-
-        <div class="action-bar">
-            <a class="button button--secondary" href="/account">Account settings</a>
-            {% include "_logout.html" %}
         </div>
     </header>
 

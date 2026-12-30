@@ -10,9 +10,12 @@
 {% macro evidence(kind,label,limit) %}
 <div class="evidence" data-kind="{{ kind }}" {% if kind == "proof" %}data-currency="USD"{% endif %}>
     <label>
+        <svg class="upload-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 15V3m-5 5 5-5 5 5M4 14v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>
+        </svg>
         <span class="field-label">{{ label }}</span>
         <input type="file" aria-label="{{ label }}" accept="application/pdf,image/png,image/jpeg,image/gif,.pdf,.jpg,.jpeg,.png,.gif">
-        <span class="choose-file">Choose photo or PDF</span>
+        <span class="choose-file">Choose file</span>
         <span class="limit">Up to {{ limit }} per file.</span>
         <span class="field-error"></span>
     </label>
@@ -26,15 +29,17 @@
 
 {% macro line_item() %}
 <div class="purchase-line">
-    {{ field("name","Item") }}
-    {{ field("usage","Purpose") }}
+    {{ field("name","Item",placeholder="Item name") }}
+    {{ field("usage","Purpose",placeholder="What was it for?") }}
     {{ field("quantity","Qty","numeric") }}
-    {{ field("price","Unit price","decimal") }}
-    <button class="text-button danger" data-action="remove-line" aria-label="Remove item">×</button>
+    {{ field("price","Unit price","decimal",placeholder="0.00") }}
+    <button class="text-button danger" data-action="remove-line" aria-label="Remove item">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
+    </button>
 </div>
 {% endmacro %}
 
-{% macro purchase(limit,batch_limit) %}
+{% macro purchase(limit) %}
 <details class="purchase">
     <summary>
         <span class="ordinal"></span>
@@ -55,10 +60,9 @@
             {{ evidence("receipt","Receipt",limit) }}
             {{ evidence("proof","Proof of payment",limit) }}
         </div>
-        <p class="limit">PDF, PNG, JPEG or GIF · {{ batch_limit }} in total per draft.</p>
-        <div class="claim-tools">
+        <div class="claim-tools items-heading">
             <h3>Items</h3>
-            <button class="text-button" data-action="add-line">+ Add item</button>
+            <button class="text-button" data-action="add-line"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 3v14m-7-7h14"/></svg> Add item</button>
         </div>
         <div class="lines"></div>
         <p class="line-sum"></p>
@@ -71,7 +75,7 @@
             {{ field("us_additional_fees","Additional fees (USD)","decimal",placeholder="0.00") }}
             {{ field("total_cad_amount","Actual charge (CAD)","decimal") }}
         </div>
-        <div class="claim-tools">
+        <div class="claim-tools entry-actions">
             <button class="text-button danger" data-action="remove">Remove receipt</button>
             <button class="button button--secondary" data-action="done">Done</button>
         </div>
