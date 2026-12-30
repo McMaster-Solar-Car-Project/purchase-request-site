@@ -91,10 +91,15 @@ Grant Firebase Authentication Admin, enable Sheets and Drive, and give the servi
 account edit access to the Finance spreadsheet. For a Shared Drive, grant access
 to the destination folder too and leave both Drive overrides empty.
 
-Firebase Hosting serves only the public homepage and privacy policy in `hosting/`.
-Keep the Google verification HTML file there. To update those pages, run
+Firebase Hosting redirects `/` to the member sign-in page. Keep the Google verification
+file in `hosting/`. Use `https://solar-car-purchase-requests.web.app/about` as the
+Google OAuth application homepage and keep `/privacy` as its privacy policy.
+If the OAuth homepage still points to `/`, publish `/about` first with the old
+`index.html` and no redirects. Switch the OAuth homepage to `/about` and wait
+for that change to take effect before publishing the redirect.
+To publish the Hosting changes, run
 `firebase deploy --only hosting:solar-car-purchase-requests --project solar-car-purchase-requests`.
-If the server address changes, update the sign-in link in `hosting/index.html`.
+If the server address changes, update the root redirect in `firebase.json`.
 
 For My Drive, use a Desktop OAuth 2.0 client with the consent screen in production.
 Run this once on a trusted computer using the club's Google account.
