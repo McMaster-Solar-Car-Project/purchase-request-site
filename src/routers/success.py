@@ -9,10 +9,15 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from src.core.business_time import business_time
 from src.db.schema import get_db
-from src.models.user_service import get_user_id_by_email
-from src.routers.utils import get_authenticated_user_email, templates
-from src.services.submission_tracking import submission_status
+from src.routers.utils import Principal, current_member, templates
+from src.services.submission_tracking import (
+    purchase_filename,
+    purchase_report,
+    submission_status,
+    verified_report,
+)
 
 router = APIRouter(tags=["success"])
 
@@ -21,30 +26,48 @@ router = APIRouter(tags=["success"])
 def success_page(
     request: Request,
     submission_id: UUID | None = None,
-    authenticated_email: str = Depends(get_authenticated_user_email),
+    account: Principal = Depends(current_member),
     db: Session = Depends(get_db),
 ):
     """Display success page after purchase request submission"""
     download_info = None
+    receipt = {}
+    generated = business_time()
     draft_owner_id = None
     if submission_id is not None:
-        draft_owner_id = get_user_id_by_email(db, authenticated_email)
-        if draft_owner_id is None:
-            return RedirectResponse("/login", status_code=303)
-        status = submission_status(db, draft_owner_id, str(submission_id))["status"]
-        if status != "succeeded":
+        draft_owner_id = account.id
+        receipt = submission_status(db, draft_owner_id, str(submission_id))
+        if receipt.get("accepted"):
+            generated = business_time(datetime.fromisoformat(receipt["accepted_at"]))
+            doc = purchase_report(db, receipt["reference"])
+            if doc and verified_report(doc):
+                download_info = {
+                    "excel_file": doc.filename,
+                    "download_url": f"/submissions/{receipt['reference']}/report",
+                }
+            else:
+                receipt["pending"] = doc is None and receipt["status"] in (
+                    "received",
+                    "delivering",
+                )
+        elif receipt["status"] != "succeeded":
             return RedirectResponse("/dashboard", status_code=303)
 
     session_download_info = request.session.get("download_info")
     if submission_id is None and not session_download_info:
         return RedirectResponse("/dashboard", status_code=303)
-    if isinstance(session_download_info, dict):
+    if (
+        not receipt.get("accepted")
+        and not download_info
+        and isinstance(session_download_info, dict)
+    ):
         excel_file = session_download_info.get("excel_file")
         report_id = session_download_info.get("submission_id")
         matches_report = submission_id is None or str(submission_id) == report_id
         if (
             matches_report
             and isinstance(excel_file, str)
+            and purchase_filename(excel_file)
             and isinstance(session_download_info.get("drive_folder_id"), str)
         ):
             download_info = {
@@ -59,7 +82,8 @@ def success_page(
         name="success.html",
         context={
             "download_info": download_info,
-            "current_time": datetime.now(),
+            "current_time": generated,
+            "receipt": receipt,
             "submitted_draft_id": str(submission_id) if submission_id else None,
             "draft_owner_id": draft_owner_id,
         },

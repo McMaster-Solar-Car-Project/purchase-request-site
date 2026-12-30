@@ -1,249 +1,201 @@
-import { captureDashboardDraft, restoreDashboardDraft } from "./form-ui.js";
-import {
-    DraftConflict, clearDraft, getSubmissionStatus, isCurrentDraft, loadDraft, newDraftId,
-    notifyDraftChange, readDraft, resumeDraft, saveDraft,
-} from "./draft-storage.js";
+import { request } from "./api.js";
+import { render, refresh, values } from "./forms.js";
+
+const $ = id => document.getElementById(id);
+const status = text => { $("draft-status").textContent = text; };
+const copy = value => structuredClone(value);
 
 export class DashboardAutosave {
-    constructor(form, maxForms) {
-        this.form = form;
-        this.maxForms = maxForms;
-        this.ownerId = form.dataset.draftOwner;
-        this.fields = document.getElementById("draft-fields");
-        this.status = document.getElementById("draft-status");
-        this.discard = document.getElementById("discard-draft");
-        this.refresh = document.getElementById("draft-reload");
-        this.draft = null;
-        this.savedFiles = new Map();
-        this.queue = Promise.resolve();
-        this.dirty = false;
-        this.suspended = true;
-        this.storageAvailable = true;
-        this.channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("reimbursement-drafts") : null;
-        this.channel?.addEventListener("message", event => {
-            if (event.data.ownerId === this.ownerId) this.checkOtherTab();
+    dirty = new Set();
+    state = null;
+    saving = null;
+    busy = false;
+    failed = false;
+
+    constructor() {
+        $("purchases").addEventListener("input", event => {
+            if (!event.target.dataset.field) return;
+            this.dirty.add(event.target.closest("details"));
+            $("review").disabled = true;
+            status("Saving…");
+            clearTimeout(this.timer);
+            this.timer = setTimeout(() => this.flush().catch(() => this.recover()), 320);
         });
-    }
-
-    show(message, problem = false) {
-        this.status.textContent = message;
-        this.status.classList.toggle("notice--warning", problem);
-    }
-
-    lock(locked) {
-        this.suspended = locked;
-        // Inert blocks mouse, keyboard and drop controls without excluding form
-        // values from the normal multipart POST when submission starts.
-        this.fields.disabled = false;
-        this.fields.inert = locked;
-        document.getElementById("submit-all-btn").disabled = locked;
-        this.discard.disabled = locked || !this.storageAvailable;
-    }
-
-    cancelTimers() {
-        clearTimeout(this.debounce);
-        clearTimeout(this.maximumWait);
-        this.debounce = this.maximumWait = null;
-    }
-
-    conflict(message = "This draft changed in another tab. Reload to continue.") {
-        this.cancelTimers();
-        this.lock(true);
-        this.refresh.hidden = false;
-        this.show(message, true);
-    }
-
-    storageFailed(error) {
-        this.storageAvailable = false;
-        this.discard.disabled = true;
-        this.cancelTimers();
-        this.show("Autosave is unavailable. Keep this page open until you submit; recent changes may not be saved on this device.", true);
-        console.warn("Draft storage unavailable:", error.name);
-    }
-
-    async initialize() {
-        this.lock(true);
-        this.show("Loading saved draft…");
-        let saved;
-        try {
-            saved = await loadDraft(this.ownerId);
-            this.draft = saved.draft;
-        } catch (error) {
-            this.storageFailed(error);
-            this.lock(false);
-            return;
-        }
-        let status;
-        try {
-            status = await getSubmissionStatus(this.ownerId, this.draft.draftId);
-        } catch (error) {
-            this.conflict(error.message);
-            return;
-        }
-        try {
-            if (status.status === "succeeded") {
-                await clearDraft(this.ownerId, this.draft.draftId);
-                notifyDraftChange(this.channel, this.draft);
-                saved = await loadDraft(this.ownerId);
-                this.draft = saved.draft;
-            }
-            restoreDashboardDraft(this.draft.forms, saved.files, this.maxForms);
-            if (status.status === "processing" || status.status === "needs_review") {
-                this.blockSubmission(status);
-                return;
-            }
-            if (this.draft.state === "submitting") this.draft = await resumeDraft(this.draft);
-            this.savedFiles = captureDashboardDraft(this.maxForms).files;
-            this.show(this.draft.updatedAt ? "Draft restored. Saved on this device." : "Your changes and receipts will be saved on this device.");
-        } catch (error) {
-            if (error instanceof DraftConflict) {
-                this.conflict();
-                return;
-            }
-            // Preserve an incompatible record and let the user enter a separate
-            // manual batch. It must not clear the preserved record on success.
-            this.draft = null;
-            restoreDashboardDraft([], new Map(), this.maxForms);
-            this.storageFailed(error);
-        }
-        this.lock(false);
-    }
-
-    blockSubmission(status) {
-        if (status.status === "processing" && !status.stale) {
-            this.conflict("This batch is still being processed. Your draft has been kept. Reload to check its status.");
-        } else {
-            this.conflict("This submission needs attention. Your draft has been kept. Check with finance before submitting again.");
-            this.discard.disabled = !this.storageAvailable;
-        }
-    }
-
-    schedule(immediate = false) {
-        if (this.suspended || !this.storageAvailable) return;
-        this.dirty = true;
-        this.show("Saving…");
-        clearTimeout(this.debounce);
-        const save = () => this.flush().catch(error => this.handleSaveError(error));
-        if (immediate) {
-            save();
-        } else {
-            this.debounce = setTimeout(save, 500);
-            if (!this.maximumWait) this.maximumWait = setTimeout(save, 2000);
-        }
-    }
-
-    handleSaveError(error) {
-        if (error instanceof DraftConflict) this.conflict();
-        else this.storageFailed(error);
-    }
-
-    flush(state = "active", force = false) {
-        this.cancelTimers();
-        if (!this.storageAvailable || (!this.dirty && !force)) return this.queue;
-        const snapshot = captureDashboardDraft(this.maxForms);
-        this.dirty = false;
-        const write = this.queue.then(async () => {
-            if (!this.storageAvailable) return;
-            const changes = new Map();
-            for (const [name, file] of snapshot.files) {
-                if (this.savedFiles.get(name) !== file) changes.set(name, file);
-            }
-            for (const name of this.savedFiles.keys()) {
-                if (!snapshot.files.has(name)) changes.set(name, null);
-            }
-            this.draft = await saveDraft(this.draft, snapshot.forms, changes, state);
-            this.savedFiles = snapshot.files;
-            notifyDraftChange(this.channel, this.draft);
-            if (!this.dirty && !this.suspended) this.show("Saved on this device.");
-        });
-        this.queue = write.catch(error => { this.handleSaveError(error); });
-        return write;
-    }
-
-    async checkOtherTab() {
-        if (!this.draft || !this.storageAvailable || this.suspended) return;
-        await this.queue;
-        try {
-            const current = await readDraft(this.ownerId);
-            if (!isCurrentDraft(current, this.draft) || current.state !== "active") this.conflict();
-        } catch (error) { this.storageFailed(error); }
-    }
-
-    async prepareSubmission() {
-        if (this.suspended) return null;
-        this.lock(true);
-        this.cancelTimers();
-        try {
-            const draftId = this.draft?.draftId || newDraftId();
-            const status = await getSubmissionStatus(this.ownerId, draftId);
-            if (status.status === "succeeded") {
-                if (this.draft) await clearDraft(this.ownerId, draftId);
-                window.location.assign(`/success?submission_id=${encodeURIComponent(draftId)}`);
-                return null;
-            }
-            if (["processing", "needs_review"].includes(status.status)) {
-                this.blockSubmission(status);
-                return null;
-            }
-            try {
-                await this.flush("submitting", true);
-            } catch (error) {
-                if (error instanceof DraftConflict) throw error;
-                this.storageFailed(error);
-            }
-            this.show("Submitting. Your draft will clear after your submission is confirmed.");
-            return draftId;
-        } catch (error) {
-            this.conflict(error.message);
-            return null;
-        }
-    }
-
-    async discardDraft() {
-        if (this.discard.disabled) return;
-        if (!confirm("Discard this draft and its saved receipts? This does not cancel a submission already received by finance.")) return;
-        this.lock(true);
-        this.cancelTimers();
-        await this.queue;
-        try {
-            if (this.draft) {
-                await clearDraft(this.ownerId, this.draft.draftId, this.draft.revision);
-                notifyDraftChange(this.channel, this.draft);
-            }
-            window.location.assign("/dashboard");
-        } catch (error) {
-            this.conflict(error instanceof DraftConflict ? error.message : "Could not discard the saved draft. Reload to try again.");
-        }
-    }
-
-    bindEvents() {
-        this.form.addEventListener("input", event => {
-            if (event.target.type !== "file") this.schedule();
-        });
-        this.form.addEventListener("change", event => {
-            if (event.target.type !== "file") this.schedule(event.target.tagName === "SELECT");
-        });
-        document.addEventListener("draftchange", event => this.schedule(event.detail.immediate));
-        this.discard.addEventListener("click", () => this.discardDraft());
-        window.addEventListener("pageshow", event => {
-            if (event.persisted) {
-                this.lock(true);
-                window.location.reload();
-            }
-        });
-        window.addEventListener("focus", () => this.checkOtherTab());
-        document.addEventListener("visibilitychange", () => {
-            if (document.visibilityState === "hidden" && !this.suspended) this.flush().catch(error => this.handleSaveError(error));
-            else if (document.visibilityState === "visible") this.checkOtherTab();
-        });
-        document.querySelectorAll('a[href="/home"], a[href="/logout"]').forEach(link => {
-            link.addEventListener("click", async event => {
-                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || this.suspended) return;
+        window.addEventListener("beforeunload", event => {
+            if (this.dirty.size || this.saving || this.busy || this.failed) {
                 event.preventDefault();
-                this.lock(true);
-                try { await this.flush(); } catch (error) { this.handleSaveError(error); }
-                window.location.assign(link.href);
+                event.returnValue = true;
+            }
+        });
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) location.reload();
+        });
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden && !this.failed && !this.busy) this.flush().catch(() => this.recover());
+        });
+        for (const link of document.querySelectorAll('.page-header a, .claim-owner a')) {
+            link.addEventListener("click", event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                this.run(async () => {
+                    this.busy = false;
+                    location.assign(link.href);
+                });
+            });
+        }
+        document.querySelector('form[action="/logout"]').addEventListener("submit", event => {
+            event.preventDefault();
+            if (this.failed || this.busy) return;
+            this.run(async () => {
+                this.busy = false;
+                event.target.submit();
             });
         });
+    }
+
+    show(state, open) {
+        this.state = state;
+        render(state, open);
+        status(state.id ? "Saved to your account" : "Changes save to your account");
+    }
+
+    async drain() {
+        while (this.dirty.size) {
+            const card = this.dirty.values().next().value;
+            this.dirty.delete(card);
+            try {
+                const purchase = values(card);
+                const draft = this.state;
+                this.state = await request(`/${draft.id}/invoices/${purchase.id}`, "PUT", purchase, draft.revision);
+            } catch (error) {
+                this.dirty.add(card);
+                this.error = error;
+                throw error;
+            }
+        }
+        refresh(this.state);
+        status("Saved to your account");
+    }
+
+    async flush() {
+        clearTimeout(this.timer);
+        while (this.saving || this.dirty.size) {
+            this.saving ??= this.drain().finally(() => { this.saving = null; });
+            await this.saving;
+        }
+    }
+
+    async run(action, retryLabel = "Retry") {
+        if (this.busy || this.failed) return;
+        this.busy = true;
+        $("editor").inert = true;
+        $("check").inert = true;
+        let focusTarget;
+        try {
+            await this.flush();
+            focusTarget = await action();
+        } catch (error) {
+            this.error = error;
+            this.recover(action, retryLabel);
+        } finally {
+            this.busy = false;
+            $("editor").inert = this.failed;
+            $("check").inert = this.failed;
+            // Restore keyboard focus before the next key event can arrive.
+            if (!this.failed) focusTarget?.focus();
+        }
+    }
+
+    unlock() {
+        this.failed = false;
+        $("editor").inert = false;
+        $("check").inert = false;
+        $("recovery").hidden = true;
+    }
+
+    async recover(action, retryLabel = "Retry save") {
+        if (this.failed) return;
+        this.failed = true;
+        $("editor").inert = true;
+        $("check").inert = true;
+        status("Save not confirmed");
+        const error = this.error;
+        $("failure").textContent = error.status ? error.message : "Connection interrupted. Keep this tab open and retry to confirm your changes.";
+        $("recovery").hidden = false;
+        $("differences").replaceChildren();
+        $("failure").focus();
+        $("sign-in").hidden = error.status !== 401;
+        $("latest").hidden = $("apply-edits").hidden = true;
+        const retry = $("retry");
+        retry.hidden = false;
+        retry.textContent = retryLabel;
+        retry.onclick = async () => {
+            if (error.status === 401) {
+                try { await request(); } catch (again) { $("failure").textContent = again.message; return; }
+            }
+            this.unlock();
+            await this.run(action || (async () => {}), retryLabel);
+        };
+        if (error.status === 422 || error.status === 400) {
+            retry.textContent = "Continue editing";
+            retry.onclick = () => {
+                this.unlock();
+                $("back").click();
+                status(this.dirty.size ? "Unsaved changes" : "Previous version kept");
+            };
+        } else if ([409,404].includes(error.status) && this.state) {
+            try {
+                const latest = await request();
+                this.conflict(latest);
+                if (!this.dirty.size && retryLabel === "Retry upload") {
+                    $("failure").textContent = "The draft changed during upload. Load the saved version and check the file before choosing it again.";
+                }
+            } catch (again) {
+                $("failure").textContent = again.message;
+                $("sign-in").hidden = again.status !== 401;
+            }
+        }
+    }
+
+    conflict(latest) {
+        const merged = copy(latest);
+        const changes = [];
+        let applicable = latest.id === this.state.id && this.dirty.size > 0;
+        for (const card of this.dirty) {
+            const mine = values(card);
+            const base = this.state.invoices.find(p => p.id === mine.id);
+            const saved = merged.invoices.find(p => p.id === mine.id);
+            if (!saved) { applicable = false; break; }
+            function overlay(original, edited, target) {
+                for (const [key, value] of Object.entries(edited)) {
+                    if (key === "id" || key === "items" || original[key] === value) continue;
+                    if (!target) { applicable = false; continue; }
+                    const difference = document.createElement("p");
+                    difference.textContent = `${key.replaceAll("_", " ")} · Saved “${target[key]}” · Yours “${value}”`;
+                    $("differences").append(difference);
+                    target[key] = value;
+                }
+            }
+            overlay(base, mine, saved);
+            for (const item of mine.items) overlay(base.items.find(row => row.id === item.id), item, saved.items.find(row => row.id === item.id));
+            changes.push(saved);
+        }
+        $("retry").hidden = true;
+        $("latest").hidden = false;
+        $("latest").onclick = () => {
+            if (this.dirty.size && !confirm("Discard your unsaved edits and use the saved version?")) return;
+            this.dirty.clear();
+            this.unlock();
+            this.show(latest);
+            $("back").click();
+        };
+        $("apply-edits").hidden = !applicable;
+        $("apply-edits").onclick = () => {
+            this.show(merged, changes[0].id);
+            this.state = latest;
+            this.dirty = new Set(changes.map(p => document.querySelector(`details[data-id="${p.id}"]`)));
+            this.unlock();
+            this.run(async () => {});
+        };
     }
 }

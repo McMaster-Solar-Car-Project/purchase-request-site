@@ -1,26 +1,58 @@
 services:
   app:
-    image: ${APP_IMAGE:-purchase-request-site:latest}
+    image: &app-image ${APP_IMAGE:-purchase-request-site:latest}
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - 8000:8000
+      - ${APP_BIND:-8000}:8000
     env_file:
       - .env
     restart: unless-stopped
-    environment:
-      - ENVIRONMENT=${ENVIRONMENT}
-      - PYTHONUNBUFFERED=1
-      - HOST=0.0.0.0
-      - PORT=8000
-      - DATABASE_URL=${DATABASE_URL}
-      - SESSION_SECRET=${SESSION_SECRET}
-      - GOOGLE_SHEET_ID=${GOOGLE_SHEET_ID}
-      - GOOGLE_TEST_DRIVE_FOLDER_ID=${GOOGLE_TEST_DRIVE_FOLDER_ID:-}
-      - GOOGLE_SETTINGS__PROJECT_ID=${GOOGLE_SETTINGS__PROJECT_ID}
-      - GOOGLE_SETTINGS__PRIVATE_KEY_ID=${GOOGLE_SETTINGS__PRIVATE_KEY_ID}
-      - GOOGLE_SETTINGS__PRIVATE_KEY=${GOOGLE_SETTINGS__PRIVATE_KEY}
-      - GOOGLE_SETTINGS__CLIENT_EMAIL=${GOOGLE_SETTINGS__CLIENT_EMAIL}
-      - GOOGLE_SETTINGS__CLIENT_ID=${GOOGLE_SETTINGS__CLIENT_ID}
-      - GOOGLE_SETTINGS__CLIENT_X509_CERT_URL=${GOOGLE_SETTINGS__CLIENT_X509_CERT_URL}
+    stop_grace_period: 5m
+    environment: &runtime
+      ENVIRONMENT: ${ENVIRONMENT:-testing}
+      PYTHONUNBUFFERED: "1"
+      HOST: 0.0.0.0
+      PORT: "8000"
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL for the app and migrations}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      SESSIONS_ROOT: &sessions-root ${SESSIONS_ROOT:-/app/sessions}
+      GOOGLE_SHEET_ID: ${GOOGLE_SHEET_ID:-}
+      GOOGLE_TEST_DRIVE_FOLDER_ID: ${GOOGLE_TEST_DRIVE_FOLDER_ID:-}
+      GOOGLE_SETTINGS__PROJECT_ID: ${GOOGLE_SETTINGS__PROJECT_ID:-}
+      GOOGLE_SETTINGS__PRIVATE_KEY_ID: ${GOOGLE_SETTINGS__PRIVATE_KEY_ID:-}
+      GOOGLE_SETTINGS__PRIVATE_KEY: ${GOOGLE_SETTINGS__PRIVATE_KEY:-}
+      GOOGLE_SETTINGS__CLIENT_EMAIL: ${GOOGLE_SETTINGS__CLIENT_EMAIL:-}
+      GOOGLE_SETTINGS__CLIENT_ID: ${GOOGLE_SETTINGS__CLIENT_ID:-}
+      GOOGLE_SETTINGS__CLIENT_X509_CERT_URL: ${GOOGLE_SETTINGS__CLIENT_X509_CERT_URL:-}
+    volumes: &private-files
+      - type: volume
+        source: sessions
+        target: *sessions-root
+        volume:
+          nocopy: true
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; import json; raise SystemExit(json.load(urlopen('http://127.0.0.1:8000/health',timeout=4))['status']!='healthy')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+  worker:
+    image: *app-image
+    pull_policy: never
+    command: ["python", "-m", "src.worker"]
+    env_file:
+      - .env
+    environment: *runtime
+    volumes: *private-files
+    restart: unless-stopped
+    stop_grace_period: 5m
+    healthcheck:
+      test: ["CMD", "python", "-c", "from src.worker import healthy; raise SystemExit(not healthy())"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+volumes:
+  sessions:

@@ -5,7 +5,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 import sentry_sdk
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
@@ -17,14 +18,16 @@ from starlette.middleware.sessions import SessionMiddleware
 from src.core.assets import STATIC_ASSET_PREFIX, STATIC_DIRECTORY
 from src.core.logging_utils import configure_logging, configure_sentry
 from src.core.settings import get_settings
-from src.db.schema import init_database
+from src.db.schema import check_database
+from src.routers.auth import FORGOT_MESSAGE, page
 from src.routers.auth import router as auth_router
 from src.routers.dashboard import router as dashboard_router
 from src.routers.download import router as download_router
+from src.routers.drafts import router as drafts_router
 from src.routers.home import router as home_router
 from src.routers.profile import router as profile_router
 from src.routers.success import router as success_router
-from src.routers.utils import AuthRedirect, limiter, templates
+from src.routers.utils import AuthRedirect, limiter, require_csrf, templates
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -38,10 +41,10 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     settings = get_settings()
     if settings.is_testing:
         settings.require_google_settings()
-    settings.sessions_root.mkdir(parents=True, exist_ok=True)
+    settings.prepare_sessions_root()
     configure_sentry(settings.sentry_dsn)
     try:
-        await run_in_threadpool(init_database)
+        await run_in_threadpool(check_database)
         yield
     finally:
         await run_in_threadpool(sentry_sdk.get_client().close)
@@ -51,6 +54,8 @@ def handle_exceed_limit(request: Request, exc: Exception):
     """Handle rate limit exceeded errors by redirecting to login with error message"""
     if not isinstance(exc, RateLimitExceeded):
         raise exc
+    if request.url.path == "/forgot-password":
+        return page(request, "sent", message=FORGOT_MESSAGE)
     return RedirectResponse(url="/login?error=ratelimit", status_code=303)
 
 
@@ -61,6 +66,7 @@ def home():
 
 def health_check():
     """Health check endpoint for Docker health monitoring"""
+    check_database()
     return {"status": "healthy", "timestamp": datetime.now().isoformat()}
 
 
@@ -68,12 +74,27 @@ def auth_redirect_handler(request: Request, exc: Exception):
     """Redirect unauthenticated requests to the login page (or other target)."""
     if not isinstance(exc, AuthRedirect):
         raise exc
+    if request.url.path.startswith(("/draft-submissions/", "/api/drafts")):
+        return JSONResponse(
+            {"error": "login_required"},
+            status_code=401,
+            headers={"Cache-Control": "no-store"},
+        )
     return RedirectResponse(url=exc.location, status_code=303)
 
 
 def http_exception_handler(request: Request, exc: Exception):
     if not isinstance(exc, StarletteHTTPException):
         raise exc
+    if request.url.path.startswith("/api/drafts"):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    if exc.status_code == 403:
+        return templates.TemplateResponse(
+            request=request,
+            name="error.html",
+            context={"form_expired": True},
+            status_code=403,
+        )
     return templates.TemplateResponse(
         request=request,
         name="404.html" if exc.status_code == 404 else "error.html",
@@ -101,15 +122,44 @@ def create_app() -> FastAPI:
         redoc_url=None if settings.is_production else "/redoc",
         openapi_url=None if settings.is_production else "/openapi.json",
         lifespan=lifespan,
+        dependencies=[Depends(require_csrf)],
     )
 
     session_secret = settings.session_secret or secrets.token_urlsafe(32)
     application.add_middleware(
         SessionMiddleware,
         secret_key=session_secret,
+        session_cookie="__Host-purchase-v2"
+        if settings.is_production
+        else "purchase-v2",
+        https_only=settings.is_production,
         same_site="lax",
         max_age=60 * 60 * 24,
     )
+
+    @application.middleware("http")
+    async def protect_pages(request: Request, call_next):
+        if (
+            settings.is_production
+            and request.url.scheme != "https"
+            and request.url.path != "/health"
+        ):
+            return JSONResponse({"detail": "HTTPS required"}, status_code=400)
+        response = await call_next(request)
+        if request.url.path.startswith("/api/drafts"):
+            response.headers["Cache-Control"] = "private, no-store"
+        if "text/html" in response.headers.get("content-type", ""):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Content-Security-Policy"] = (
+                "frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
+            )
+        return response
+
+    @application.exception_handler(RequestValidationError)
+    async def invalid_fields(request: Request, exc: RequestValidationError):
+        # Never echo submitted secrets in FastAPI validation details.
+        return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
     application.mount(
         STATIC_ASSET_PREFIX,
@@ -121,6 +171,7 @@ def create_app() -> FastAPI:
     application.include_router(auth_router)
     application.include_router(home_router)
     application.include_router(dashboard_router)
+    application.include_router(drafts_router)
     application.include_router(profile_router)
     application.include_router(success_router)
     application.include_router(download_router)

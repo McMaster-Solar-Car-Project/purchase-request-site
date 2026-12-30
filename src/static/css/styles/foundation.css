@@ -131,9 +131,7 @@ input[type="number"] {
   width: min(92vw, 820px);
 }
 
-.app-card,
-.profile-panel,
-.workflow-panel {
+.app-card {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -147,8 +145,15 @@ input[type="number"] {
 
 .auth-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 1.25rem;
   padding: clamp(1.25rem, 3vw, 2rem);
+}
+
+.auth-card form + form {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
 }
 
 .auth-card > .notice {
@@ -183,7 +188,6 @@ h4 {
   font-size: clamp(2.25rem, 5vw, 3.25rem);
 }
 
-.dashboard-header h1,
 .page-header h1 {
   font-size: clamp(2.15rem, 4.2vw, 3.5rem);
   text-wrap: balance;
@@ -227,16 +231,8 @@ h4 {
   align-self: end;
 }
 
-.section-heading h2 {
-  font-size: clamp(1.6rem, 2.4vw, 2.2rem);
-}
-
 .subtitle,
-.dashboard-help,
-.requester-details,
-.profile-note p,
 .field-help,
-.items-help,
 .muted-copy,
 .card-footer,
 .request-panel p {
@@ -249,7 +245,6 @@ h4 {
   font-size: 1rem;
 }
 
-.dashboard-header,
 .page-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -321,22 +316,10 @@ a.button:hover {
   --button-ink: var(--ink);
 }
 
-.button--danger,
-.button--remove {
+.button--danger {
   --button-bg: transparent;
   --button-ink: var(--danger);
   --button-line: color-mix(in srgb, var(--danger), transparent 45%);
-}
-
-.button--clear {
-  min-height: 44px;
-  --button-ink: var(--muted);
-  padding: 0 0.95rem;
-}
-
-.button--remove {
-  min-width: 78px;
-  padding-inline: 0.7rem;
 }
 
 .button--full {

@@ -2,6 +2,7 @@ from src.routers import profile
 from src.services import profile_updates
 
 DETAILS = {
+    "csrf_token": "test-csrf",
     "name": "Test User",
     "email": "session@example.com",
     "personal_email": "transfer@example.com",

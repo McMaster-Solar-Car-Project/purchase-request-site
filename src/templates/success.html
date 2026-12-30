@@ -11,14 +11,29 @@
             <h1>Purchase Request Submitted</h1>
         </div>
         <div class="action-bar">
+            <a href="/submissions" class="button button--secondary">Claim history</a>
             <a href="/home" class="button button--secondary">Home</a>
-            <a href="/logout" class="button button--danger">Logout</a>
+            {% include "_logout.html" %}
         </div>
     </header>
 
     <section class="app-card status-card">
+        {% if receipt.accepted %}
+        <p><strong>Reference {{ receipt.reference }}</strong></p>
+        <p role="status">
+            {% if receipt.status == "received" %}Received. Delivery to Finance is queued.
+            {% elif receipt.status == "delivering" %}Delivery to Finance is in progress.
+            {% elif receipt.status == "delivered" %}Delivered to Finance.
+            {% else %}Delivery needs review. Please give Finance your reference and do not resubmit.
+            {% endif %}
+            You can close this page. Check delivery later in Claim history.
+        </p>
+        {% endif %}
         {% if submitted_draft_id %}
-        <p id="submitted-draft" class="notice" role="status" data-owner="{{ draft_owner_id }}" data-id="{{ submitted_draft_id }}">Your submission is confirmed. Clearing the saved draft from this device…</p>
+        <p id="submitted-draft" class="notice" role="status" data-owner="{{ draft_owner_id }}" data-id="{{ submitted_draft_id }}">Your submission is confirmed.</p>
+        {% endif %}
+        {% if receipt.accepted and not download_info %}
+        <p>{% if receipt.pending %}Report pending. Check Claim history later.{% else %}Report unavailable. Contact Finance with your reference.{% endif %}</p>
         {% endif %}
         {% if download_info %}
         <div class="request-panel highlight-panel">
@@ -34,7 +49,7 @@
         {% endif %}
 
         <footer class="card-footer">
-            <p><strong>Need help?</strong> If you have any questions about your purchase request, please contact Raj.</p>
+            <p>For questions about approval or payment, contact Finance with your reference.</p>
             <p><strong>Keep your receipt:</strong> Keep the purchase request for your own records.</p>
         </footer>
     </section>

@@ -1,4 +1,4 @@
-"""Exercise the multipart endpoint with real local files and mocked delivery."""
+"""Exercise the multipart endpoint with real local files and signed workbooks."""
 
 from contextlib import closing
 from dataclasses import dataclass
@@ -15,7 +15,6 @@ from openpyxl import load_workbook
 from src import data_processing
 from src.core.settings import Settings
 from src.db.schema import User
-from src.google_sheets import GoogleSheetsClient
 from src.routers import dashboard
 from src.services import submission_workflow as workflow
 
@@ -54,13 +53,20 @@ class Pipeline:
     settings: Settings
     purchase: Mock
     expense: Mock
-    drive: Mock
-    sheets: Mock
 
     def submit(self, data, files):
-        response = self.client.post("/submit-all-requests", data=data, files=files)
+        response = self.client.post(
+            "/submit-all-requests",
+            data={
+                "csrf_token": "test-csrf",
+                "draft_id": str(uuid4()),
+                "draft_owner_id": "1",
+                **data,
+            },
+            files=files,
+        )
         assert response.status_code == 303
-        return response.headers["location"]
+        return response.headers["location"].split("?submission_id=")[0]
 
     @property
     def invoices(self):
@@ -69,8 +75,6 @@ class Pipeline:
     def assert_rejected(self, data, files, error):
         assert self.submit(data, files) == f"/dashboard?error={error}"
         self.purchase.assert_not_called()
-        self.drive.create_session_folder_structure.assert_not_called()
-        self.sheets.log_purchase_request.assert_not_called()
         assert not any(self.settings.sessions_root.iterdir())
 
 
@@ -81,21 +85,11 @@ def pipeline(signed_in_client, monkeypatch, tmp_path):
     settings = workflow.get_settings().model_copy(update={"sessions_root": root})
     monkeypatch.setattr(workflow, "get_settings", lambda: settings)
     monkeypatch.setattr(dashboard, "get_settings", lambda: settings)
-    purchase = Mock(return_value="PurchaseRequest.xlsx")
-    expense = Mock(return_value=True)
-    drive, sheets = Mock(), Mock()
-    drive.create_session_folder_structure.return_value = (
-        True,
-        "drive-url",
-        "folder-id",
-    )
-    drive.upload_session_folder.return_value = True
-    sheets.log_purchase_request.return_value = True
+    purchase = Mock(wraps=data_processing.create_purchase_request)
+    expense = Mock(wraps=data_processing.create_expense_report)
     monkeypatch.setattr(workflow, "create_purchase_request", purchase)
     monkeypatch.setattr(workflow, "create_expense_report", expense)
-    monkeypatch.setattr(workflow, "GoogleDriveClient", lambda: drive)
-    monkeypatch.setattr(workflow, "GoogleSheetsClient", lambda: sheets)
-    return Pipeline(signed_in_client, settings, purchase, expense, drive, sheets)
+    return Pipeline(signed_in_client, settings, purchase, expense)
 
 
 def test_missing_profile_stops_submission_before_delivery(pipeline, site):
@@ -104,13 +98,14 @@ def test_missing_profile_stops_submission_before_delivery(pipeline, site):
         db.delete(db.get(User, 1))
         db.commit()
     response = pipeline.client.post(
-        "/submit-all-requests", data=invoice(), files=receipt()
+        "/submit-all-requests",
+        data={"csrf_token": "test-csrf", **invoice()},
+        files=receipt(),
     )
-    assert response.status_code == 404
-    pipeline.drive.create_session_folder_structure.assert_not_called()
+    assert response.status_code == 303 and response.headers["location"] == "/login"
 
 
-def test_success_uses_signed_in_profile_and_closes_clients(pipeline):
+def test_success_uses_signed_in_profile(pipeline):
     data = {
         **invoice(),
         "name": "Spoofed Name",
@@ -128,80 +123,34 @@ def test_success_uses_signed_in_profile_and_closes_clients(pipeline):
     assert user.address == "123 Main St"
     assert invoices[0].purchase_date == date(2024, 1, 15)
     assert invoices[0].subtotal_amount == invoices[0].total_cad_amount == Decimal("100")
-    pipeline.expense.assert_called_once_with(folder, user, invoices)
-    pipeline.drive.create_session_folder_structure.assert_called_once_with(folder, user)
-    pipeline.drive.upload_session_folder.assert_called_once_with(
-        folder, user, "folder-id"
+    pipeline.expense.assert_called_once_with(
+        folder, user, invoices, **pipeline.purchase.call_args.kwargs
     )
-    pipeline.sheets.log_purchase_request.assert_called_once_with(
-        user, invoices, drive_folder_url="drive-url"
-    )
-    pipeline.sheets.close.assert_called_once()
-    pipeline.drive.close.assert_called_once()
-    assert not Path(folder).exists()
+    assert Path(folder).is_dir()
 
 
-@pytest.mark.parametrize(
-    ("failed_output", "expected_status"),
-    [
-        (None, "succeeded"),
-        ("report", "rejected"),
-        ("expense", "rejected"),
-        ("drive", "needs_review"),
-        ("sheets", "needs_review"),
-        ("sheets_close", "succeeded"),
-    ],
-)
-def test_workflow_confirms_success_only_after_every_output(
-    pipeline, failed_output, expected_status
-):
-    if failed_output == "report":
-        pipeline.purchase.return_value = ""
-    pipeline.expense.return_value = failed_output != "expense"
-    pipeline.drive.upload_session_folder.return_value = failed_output != "drive"
-    pipeline.sheets.log_purchase_request.return_value = failed_output != "sheets"
-    if failed_output == "sheets_close":
-        sheets = GoogleSheetsClient()
-        sheets.service = Mock()
-        sheets.service.close.side_effect = OSError("Connection close failed")
-        pipeline.sheets.close.side_effect = sheets.close
-
-    draft_id = str(uuid4())
-    data = invoice() | {"draft_id": draft_id, "draft_owner_id": "1"}
-    pipeline.submit(data, receipt())
-    status = pipeline.client.get(f"/draft-submissions/{draft_id}").json()
-    assert status["status"] == expected_status
-    assert any(pipeline.settings.sessions_root.iterdir()) == (
-        expected_status == "needs_review"
-    )
+@pytest.mark.parametrize("report", ["purchase", "expense"])
+def test_missing_output_blocks_acceptance(pipeline, report):
+    getattr(pipeline, report).return_value = False
+    assert pipeline.submit(invoice(), receipt()) == "/dashboard?error=processing_failed"
+    assert not any(pipeline.settings.sessions_root.iterdir())
 
 
-def test_two_invoice_reimbursement_in_both_workbooks_and_sheets(pipeline):
-    pipeline.purchase.side_effect = data_processing.create_purchase_request
-    pipeline.expense.side_effect = data_processing.create_expense_report
-    # Keep both signed workbooks on disk for inspection.
-    pipeline.sheets.log_purchase_request.return_value = False
+def test_two_invoice_reimbursement_in_both_workbooks(pipeline):
     data = invoice() | item(quantity="2.0", price="120") | invoice(2)
-    assert (
-        pipeline.submit(data, receipt() | receipt(2))
-        == "/dashboard?error=submission_needs_review"
-    )
+    assert pipeline.submit(data, receipt() | receipt(2)) == "/success"
 
     folder = Path(pipeline.purchase.call_args.args[2])
     with closing(load_workbook(next(folder.glob("*-PurchaseRequest-*.xlsx")))) as book:
         assert [sheet["F62"].value for sheet in book.worksheets] == [240, 100]
     with closing(load_workbook(next(folder.glob("*-ExpenseReport-*.xlsx")))) as book:
         assert [book.active[cell].value for cell in ("G6", "G7")] == [240, 100]
-    invoices = pipeline.sheets.log_purchase_request.call_args.args[1]
+    invoices = pipeline.invoices
     assert sum(entry.total_cad_amount for entry in invoices) == Decimal("340")
 
 
-def test_sheets_failure_keeps_session_files(pipeline):
-    pipeline.sheets.log_purchase_request.return_value = False
-    assert (
-        pipeline.submit(invoice(), receipt())
-        == "/dashboard?error=submission_needs_review"
-    )
+def test_acceptance_keeps_session_files(pipeline):
+    assert pipeline.submit(invoice(), receipt()) == "/success"
     folder = Path(pipeline.purchase.call_args.args[2])
     assert (folder / "1_Amazon.pdf").read_bytes() == b"%PDF-one"
 
@@ -209,18 +158,12 @@ def test_sheets_failure_keeps_session_files(pipeline):
 def test_report_exception_removes_session_before_delivery(pipeline):
     pipeline.purchase.side_effect = RuntimeError("Report generation failed")
     assert pipeline.submit(invoice(), receipt()) == "/dashboard?error=processing_failed"
-    pipeline.drive.create_session_folder_structure.assert_not_called()
-    pipeline.sheets.log_purchase_request.assert_not_called()
     assert not any(pipeline.settings.sessions_root.iterdir())
 
 
 def test_long_vendor_is_preserved_in_report_and_shortened_for_files(pipeline):
     vendor = "A" * 250
-    pipeline.drive.upload_session_folder.return_value = False
-    assert (
-        pipeline.submit(invoice(vendor_name=vendor), receipt())
-        == "/dashboard?error=submission_needs_review"
-    )
+    assert pipeline.submit(invoice(vendor_name=vendor), receipt()) == "/success"
     assert pipeline.invoices[0].vendor_name == vendor
     folder = Path(pipeline.purchase.call_args.args[2])
     assert next(folder.glob("1_*.pdf")).read_bytes() == b"%PDF-one"
@@ -323,15 +266,10 @@ def test_rejects_combined_uploads_over_limit(pipeline):
 def test_usd_documents_have_distinct_paths_and_accept_exact_limits(pipeline):
     pipeline.settings.max_upload_file_bytes = 8
     pipeline.settings.max_submission_upload_bytes = 16
-    pipeline.drive.upload_session_folder.return_value = False
     data = invoice(
         currency="USD", vendor_name="proof of payment", total_cad_amount="135"
     )
-    assert (
-        pipeline.submit(data, receipt() | proof())
-        == "/dashboard?error=submission_needs_review"
-    )
-    pipeline.sheets.log_purchase_request.assert_not_called()
+    assert pipeline.submit(data, receipt() | proof()) == "/success"
     folder = Path(pipeline.purchase.call_args.args[2])
     assert (folder / "1_proof_of_payment.pdf").read_bytes() == b"%PDF-one"
     assert (folder / "proof_of_payment_1.pdf").read_bytes() == b"%PDF-two"
@@ -359,7 +297,7 @@ def test_accepts_many_items(pipeline, count):
 def test_accepts_form_25(pipeline):
     assert pipeline.submit(invoice(25), receipt(25)) == "/success"
     assert len(pipeline.invoices) == 1
-    assert pipeline.invoices[0].form_number == 25
+    assert pipeline.invoices[0].form_number == 1
     assert pipeline.invoices[0].vendor_name == "Amazon"
 
 
@@ -385,7 +323,7 @@ def test_minimum_uses_individually_rounded_invoices(pipeline, count, price):
 
 
 @pytest.mark.parametrize("page", ["dashboard", "edit-profile"])
-def test_pages_use_session_email_not_query_email(pipeline, page):
+def test_pages_ignore_query_email(pipeline, page):
     pipeline.settings.minimum_total_cad_amount = Decimal("125.50")
     response = pipeline.client.get(f"/{page}?user_email=user2@example.com")
     assert response.status_code == 200
@@ -393,8 +331,8 @@ def test_pages_use_session_email_not_query_email(pipeline, page):
     assert "user2@example.com" not in response.text
     assert 'href="/home"' in response.text
     if page == "dashboard":
-        assert 'href="/edit-profile"' not in response.text
-        assert 'href="/submissions"' not in response.text
+        assert 'href="/edit-profile"' in response.text
+        assert 'href="/submissions"' in response.text
         assert "at least $125.50" in response.text
         assert 'data-minimum-total-cents="12550"' in response.text
     else:

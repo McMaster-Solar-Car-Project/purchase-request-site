@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from src.core.identity import hasher
 from src.core.settings import Settings
 
 Settings.model_config["env_file"] = None
@@ -20,12 +21,17 @@ TINY_PNG_BYTES = b64decode(
 )
 
 
+@pytest.fixture(scope="session")
+def password_hash():
+    return hasher.hash("test-password")
+
+
 @pytest.fixture
-def site(monkeypatch, tmp_path):
+def site(monkeypatch, tmp_path, password_hash):
     """Use the app's routes with isolated profiles and submission receipts."""
     from src.db.schema import Base, User, get_db
     from src.main import create_app
-    from src.services import submission_tracking, submission_workflow
+    from src.services import submission_workflow
 
     engine = create_engine(f"sqlite:///{tmp_path / 'drafts.sqlite'}")
     Base.metadata.create_all(engine)
@@ -40,15 +46,21 @@ def site(monkeypatch, tmp_path):
                     personal_email="personal@example.com",
                     address="123 Main St",
                     team="Software",
-                    password="test-password",
+                    login_email=f"user{user_id}@example.com",
+                    password_hash=password_hash,
+                    email_verified=True,
+                    enabled=True,
                     signature_data=TINY_PNG_BYTES,
                     void_cheque=b"%PDF-test",
                 )
             )
         db.commit()
-    monkeypatch.setattr(submission_tracking, "SessionLocal", sessions)
+    monkeypatch.setattr(
+        submission_workflow.get_settings(), "sessions_root", tmp_path / "private"
+    )
     monkeypatch.setattr(submission_workflow, "SessionLocal", sessions)
     app = create_app()
+    app.state.limiter.reset()
 
     def database():
         with sessions() as db:
@@ -61,7 +73,10 @@ def site(monkeypatch, tmp_path):
         with sessions() as db:
             user = db.get(User, user_id)
             assert user is not None
-            request.session.update(authenticated=True, user_email=user.email)
+            request.session.clear()
+            request.session.update(
+                user_id=user.id, version=user.session_version, csrf="test-csrf"
+            )
         return {"ok": True}
 
     # Skip the server lifespan, which connects to the configured services.

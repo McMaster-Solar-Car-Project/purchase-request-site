@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% from "_components.html" import notice %}
+{% set headings = {
+    "login": "Sign in", "forgot": "Forgot password?", "sent": "Check your email",
+    "setup": "Set up recovery", "account": "Account settings",
+    "invite": "Activate your account", "enroll": "Replace your password",
+    "reset": "Reset password", "email": "Confirm email", "retry": "Try again"
+} %}
+{% block title %}{{ headings[screen] }} | Purchase Request Site{% endblock %}
+{% block body_class %}app-page auth-page{% endblock %}
+{% macro csrf() %}
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{% endmacro %}
+{% macro password_field(label, name, id, new=false) %}
+    <div class="field">
+        <label for="{{ id }}" class="field-label">{{ label }}</label>
+        <input type="password" id="{{ id }}" name="{{ name }}" required maxlength="256"
+               {% if new %}minlength="15" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %}
+               class="field-control">
+    </div>
+{% endmacro %}
+{% macro new_password() %}
+    <p>Choose 15 to 256 characters. Use a password you don't share or use elsewhere.</p>
+    {{ password_field("New password", "password", "password", true) }}
+    {{ password_field("Confirm new password", "confirmation", "confirmation", true) }}
+{% endmacro %}
+{% block body %}
+<main class="auth-shell">
+    <section class="auth-card app-card">
+        <header>
+            <p class="eyebrow">Purchase Request</p>
+            <h1>{{ headings[screen] }}</h1>
+        </header>
+        {{ notice(error_message, "error") }}
+        {{ notice(message, "success") }}
+        {% if screen in ("login", "forgot") %}
+        {% if screen == "forgot" %}
+        <p>Enter your verified sign-in address. The reset link expires in 20 minutes.</p>
+        {% endif %}
+        <form method="post" class="form-stack" action="{{ '/login' if screen == 'login' else '/forgot-password' }}">
+            {{ csrf() }}
+            <div class="field">
+                <label for="email" class="field-label">Email</label>
+                <input type="email" name="email" id="email" autocomplete="username" required
+                       value="{{ address }}" class="field-control">
+            </div>
+            {% if screen == "login" %}{{ password_field("Password", "password", "password") }}{% endif %}
+            <button class="button button--primary button--full">{{ "Sign in" if screen == "login" else "Send reset link" }}</button>
+        </form>
+        {% elif screen in ("account", "setup") %}
+        {% if screen == "account" %}
+        <p>Your sign-in and recovery email is <strong>{{ address }}</strong>.</p>
+        <form method="post" class="form-stack" action="/account/password">
+            {{ csrf() }}
+            <h2>Change password</h2>
+            {{ password_field("Current password", "current_password", "current-password") }}
+            {{ new_password() }}
+            <button class="button button--primary">Change password</button>
+        </form>
+        {% else %}
+        <p>Before you can open your claims, verify an email you control and replace your old password. You can use a personal address.</p>
+        {% endif %}
+        <form method="post" class="form-stack" action="/account/email">
+            {{ csrf() }}
+            {% if screen == "account" %}<h2>Change email</h2>{% endif %}
+            <p>We'll send a verification link to this address. Your Finance contact and e-transfer details stay the same.</p>
+            <div class="field">
+                <label for="email" class="field-label">New sign-in and recovery email</label>
+                <input type="email" name="email" id="email" autocomplete="email" required class="field-control">
+            </div>
+            {{ password_field("Current password", "current_password", "email-password") }}
+            <button class="button button--primary">Send verification link</button>
+        </form>
+        {% elif screen in ("reset", "invite", "enroll", "email") %}
+        <form method="post" class="form-stack" action="/confirm/{{ screen }}">
+            {{ csrf() }}
+            <input type="hidden" name="token" id="link-token">
+            {% if screen == "email" %}
+            <p>Use this address for sign-in and password recovery? This signs you out on all devices.</p>
+            {% else %}
+            {{ new_password() }}
+            {% endif %}
+            <button id="confirm-link" disabled class="button button--primary">{{ headings[screen] }}</button>
+            <p id="missing-link">Open the full link from your email with JavaScript enabled.</p>
+        </form>
+        {% elif screen == "retry" %}
+        <p>Reopen the link in your email to try again, or request a new link.</p>
+        {% endif %}
+        <footer class="card-footer form-stack">
+            {% if screen == "login" %}
+            <a href="/forgot-password" class="button button--secondary">Forgot password?</a>
+            <p>Returning member? Use your previous email and password to set up recovery. New or locked out? Ask a club officer for an invitation.</p>
+            {% elif screen == "account" %}
+            <a href="/home" class="button button--secondary">Home</a>
+            {% elif screen == "setup" %}
+            {% include "_logout.html" %}
+            {% else %}
+            <a href="/login" class="button button--secondary">Back to sign in</a>
+            {% endif %}
+        </footer>
+    </section>
+</main>
+{% endblock %}
+{% block scripts %}
+{% if screen in ("reset", "invite", "enroll", "email") %}
+<script src="{{ static_asset_prefix }}/js/account-link.js"></script>
+{% endif %}
+{% endblock %}

@@ -4,7 +4,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from src.routers.download import router as download_router
 from src.routers.success import router as success_router
-from src.routers.utils import get_authenticated_user_email
+from src.routers.utils import Principal, current_member
 
 UNIQUE_PURCHASE_REQUEST_FILENAME = "July3-2026-PurchaseRequest-TestUser.xlsx"
 
@@ -14,7 +14,9 @@ def _make_report_client() -> TestClient:
     app.add_middleware(SessionMiddleware, secret_key="test-secret")
     app.include_router(success_router)
     app.include_router(download_router)
-    app.dependency_overrides[get_authenticated_user_email] = lambda: "test@example.com"
+    app.dependency_overrides[current_member] = lambda: Principal(
+        1, "test@example.com", 1, True
+    )
 
     @app.get("/set-download-info")
     def set_download_info(request: Request) -> dict[str, bool]:

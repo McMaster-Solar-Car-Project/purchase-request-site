@@ -10,13 +10,16 @@ export class DraftConflict extends Error {
 }
 export class DraftIncompatible extends Error {}
 
-export function newDraftId() {
-    // getRandomValues also works on deployments without HTTPS.
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    bytes[6] = (bytes[6] & 15) | 64;
-    bytes[8] = (bytes[8] & 63) | 128;
-    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+export const newDraftId = () => crypto.randomUUID();
+
+// Batch 3 kept a submission key here if IndexedDB was unavailable.
+export function manualKey(ownerId) {
+    try { return localStorage.getItem(`manual-submission-${ownerId}`); }
+    catch { return null; }
+}
+
+export function forgetManualKey(ownerId, key) {
+    if (manualKey(ownerId) === key) localStorage.removeItem(`manual-submission-${ownerId}`);
 }
 
 function openDatabase() {
@@ -102,21 +105,11 @@ function assertCompatible(draft) {
     }
 }
 
-export function isCurrentDraft(current, expected) {
-    return current?.draftId === expected.draftId && current.revision === expected.revision;
-}
-
-function emptyDraft(ownerId) {
-    return { ownerId, draftId: newDraftId(), schemaVersion: VERSION, revision: 0, updatedAt: null, state: "active", forms: [] };
-}
-
-export function loadDraft(ownerId) {
-    return withDraft(ownerId, "readwrite", (draft, drafts, attachments) => {
+// Read a consistent local snapshot without creating an empty draft.
+export function readLegacy(ownerId) {
+    return withDraft(ownerId, "readonly", (draft, _, attachments) => {
         assertCompatible(draft);
-        if (!draft || draft.state === "cleared") {
-            draft = emptyDraft(ownerId);
-            drafts.put(draft);
-        }
+        if (!draft || draft.ownerId !== ownerId || draft.state === "cleared") return null;
         const files = new Map();
         const request = attachments.index("draft").getAll([ownerId, draft.draftId]);
         request.onsuccess = () => {
@@ -126,34 +119,12 @@ export function loadDraft(ownerId) {
     });
 }
 
-export function readDraft(ownerId) {
-    return withDraft(ownerId, "readonly", draft => draft);
-}
-
-export function saveDraft(expected, forms, fileChanges, state = "active") {
-    const { ownerId, draftId } = expected;
-    return withDraft(ownerId, "readwrite", (current, drafts, attachments) => {
-        assertCompatible(current);
-        if (!isCurrentDraft(current, expected) || current.state !== "active") throw new DraftConflict();
-        const draft = { ...current, forms, state, revision: current.revision + 1, updatedAt: Date.now() };
-        drafts.put(draft);
-        for (const [name, file] of fileChanges) {
-            if (file) attachments.put({ ownerId, draftId, name, file });
-            else attachments.delete([ownerId, draftId, name]);
-        }
-        return draft;
-    });
-}
-
 // Keep a cleared record so a queued save in another tab cannot revive the draft.
-export function clearDraft(ownerId, draftId, expectedRevision = null) {
+export function clearDraft(ownerId, draftId, expectedRevision) {
     return withDraft(ownerId, "readwrite", (current, drafts, attachments) => {
         assertCompatible(current);
-        if (!current || current.draftId !== draftId || current.state === "cleared") {
-            if (expectedRevision !== null) throw new DraftConflict();
-            return false;
-        }
-        if (expectedRevision !== null && current.revision !== expectedRevision) throw new DraftConflict();
+        if (!current || current.draftId !== draftId || current.state === "cleared" ||
+            current.revision !== expectedRevision) throw new DraftConflict();
         drafts.put({ ...current, revision: current.revision + 1, state: "cleared", forms: [], updatedAt: Date.now() });
         const request = attachments.index("draft").openCursor([ownerId, draftId]);
         request.onsuccess = () => {
@@ -164,15 +135,6 @@ export function clearDraft(ownerId, draftId, expectedRevision = null) {
             }
         };
         return true;
-    });
-}
-
-export function resumeDraft(expected) {
-    return withDraft(expected.ownerId, "readwrite", (current, drafts) => {
-        if (!isCurrentDraft(current, expected)) throw new DraftConflict();
-        const draft = { ...current, state: "active", revision: current.revision + 1 };
-        drafts.put(draft);
-        return draft;
     });
 }
 
@@ -195,7 +157,7 @@ export async function getSubmissionStatus(ownerId, draftId) {
     if (response.status === 401) throw new Error("Please log in again to check your saved draft.");
     if (!response.ok || !result) throw new Error(unavailable);
     if (String(result.user_id) !== ownerId) throw new Error("The signed-in account changed. Reload before continuing.");
-    if (!["not_submitted", "processing", "succeeded", "rejected", "needs_review"].includes(result.status)) throw new Error("Unknown submission status. Your draft has been kept.");
+    if (!["not_submitted", "processing", "succeeded", "rejected", "needs_review", "received", "delivering", "delivered"].includes(result.status)) throw new Error("Unknown submission status. Your draft has been kept.");
     return result;
 }
 

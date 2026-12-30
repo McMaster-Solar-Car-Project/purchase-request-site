@@ -1,17 +1,22 @@
 {% extends "base.html" %}
 
-{% block title %}Server Error{% endblock %}
+{% block title %}{{ "Form expired" if form_expired else "Server error" }}{% endblock %}
 {% block body_class %}app-page status-page{% endblock %}
 
 {% block body %}
 <main class="app-shell status-shell">
     <section class="app-card status-card">
-        <p class="eyebrow">System Alert</p>
+        {% if form_expired %}
+        <h1>Form expired</h1>
+        <p class="subtitle">Reload the page or reopen the link in your email and try again. Your changes were not submitted.</p>
+        <a href="/login" class="button button--secondary">Sign in</a>
+        {% else %}
         <h1>Internal Server Error</h1>
         <p class="subtitle">Something went wrong on our end. We're investigating the issue.</p>
         <footer class="card-footer">
             <p><strong>Need help?</strong> Please contact Raj on Teams.</p>
         </footer>
+        {% endif %}
     </section>
 </main>
 {% endblock %}

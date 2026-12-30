@@ -10,6 +10,9 @@ from src.core.settings import Settings
 def _settings(environment: str = "testing", **overrides: object) -> Settings:
     values: dict[str, object] = {
         "ENVIRONMENT": environment,
+        "PUBLIC_ORIGIN": "https://claims.example.org",
+        "SMTP_HOST": "mail.example.org",
+        "MAIL_FROM": "club@example.org",
         "DATABASE_URL": "postgresql://user:password@database.example/app",
         "HOST": "0.0.0.0",
         "GOOGLE_SHEET_ID": "sheet-id",
@@ -118,4 +121,39 @@ def test_production_still_requires_google_credentials() -> None:
             "production",
             SESSION_SECRET="stable-production-secret-123456789",
             GOOGLE_SETTINGS__PRIVATE_KEY="",
+        )
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["src/static", "src/static/recovery", "src/static/css/../recovery", "src"],
+)
+def test_private_files_cannot_overlap_public_assets(relative):
+    with pytest.raises(ValidationError, match="public static files"):
+        _settings(SESSIONS_ROOT=relative)
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://example.org",
+        "https://example.org/path",
+        "https://example.org?user=1",
+        "https://a@example.org",
+        "https://example.org/#fragment",
+        "https://bad host",
+        "https://example.org:0",
+    ],
+)
+def test_invalid_public_origin_rejected(origin):
+    with pytest.raises(ValidationError):
+        _settings(PUBLIC_ORIGIN=origin)
+
+
+def test_insecure_mail_rejected_in_production():
+    with pytest.raises(ValidationError, match="secure SMTP"):
+        _settings(
+            "production",
+            SESSION_SECRET="stable-production-secret-123456789",
+            SMTP_SECURITY="plain",
         )

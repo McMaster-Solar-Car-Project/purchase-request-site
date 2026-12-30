@@ -5,11 +5,19 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      run_live_pipeline_test:
+        description: Upload a synthetic batch to the test Drive folder and test spreadsheet
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      RUN_LIVE_PIPELINE_TEST: "0"
+      ENVIRONMENT: testing
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,10 +55,14 @@ jobs:
         run: uv run ty check src tests
       - name: Run unit and API tests
         run: uv run pytest -vv tests/unit tests/api
-      - name: Run Google integration tests
+      - name: Run integration suite without credentials
+        run: uv run pytest -vv tests/integration
+      - name: Run Google tests with writes
+        if: github.event_name == 'workflow_dispatch' && inputs.run_live_pipeline_test == true
         env:
-          GOOGLE_SHEET_ID: ${{ vars.GOOGLE_SHEET_ID }}
-          RUN_LIVE_PIPELINE_TEST: ${{ secrets.GOOGLE_SETTINGS__PRIVATE_KEY && (vars.RUN_LIVE_PIPELINE_TEST || '1') || '0' }}
+          GOOGLE_SHEET_ID: ${{ vars.GOOGLE_TEST_SHEET_ID }}
+          PRODUCTION_SHEET_ID: ${{ vars.GOOGLE_SHEET_ID }}
+          GOOGLE_DRIVE_FOLDER_ID: ${{ vars.GOOGLE_DRIVE_FOLDER_ID || vars.PARENT_FOLDER_ID }}
           GOOGLE_TEST_DRIVE_FOLDER_ID: ${{ vars.GOOGLE_TEST_DRIVE_FOLDER_ID }}
           GOOGLE_SETTINGS__PROJECT_ID: ${{ secrets.GOOGLE_SETTINGS__PROJECT_ID }}
           GOOGLE_SETTINGS__PRIVATE_KEY: ${{ secrets.GOOGLE_SETTINGS__PRIVATE_KEY }}
@@ -58,11 +70,15 @@ jobs:
           GOOGLE_SETTINGS__PRIVATE_KEY_ID: ${{ secrets.GOOGLE_SETTINGS__PRIVATE_KEY_ID }}
           GOOGLE_SETTINGS__CLIENT_ID: ${{ secrets.GOOGLE_SETTINGS__CLIENT_ID }}
           GOOGLE_SETTINGS__CLIENT_X509_CERT_URL: ${{ secrets.GOOGLE_SETTINGS__CLIENT_X509_CERT_URL }}
-        run: uv run pytest -vv tests/integration
+        run: |
+          set -eu
+          uv run python -m ops.check_google_test_config
+          uv run pytest -x tests/integration/test_google_connections.py
+          RUN_LIVE_PIPELINE_TEST=1 uv run pytest -x tests/integration/test_submit_all_requests_live_pipeline.py
       - name: Run browser tests in Chrome
         run: |
           google-chrome --version
-          uv run --frozen --with playwright==1.65.3 pytest -vv tests/browser
+          uv run --frozen --with playwright==1.65.3 python -m pytest -vv tests/browser
       # Check YAML formatting (pull request only)
       - name: Check YAML formatting (pull request only)
         if: github.event_name == 'pull_request'

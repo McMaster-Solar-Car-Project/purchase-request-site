@@ -9,6 +9,7 @@ from openpyxl import load_workbook
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
+from src.core.business_time import business_time
 from src.core.settings import (
     EXCEL_ITEM_END_ROW,
     EXCEL_ITEM_START_ROW,
@@ -30,7 +31,9 @@ def _report_name_component(name: str) -> str:
 
 
 def _report_filename(report: str, name: str, now: datetime) -> str:
-    return f"{now:%B}{now.day}-{now:%Y}-{report}-{_report_name_component(name)}.xlsx"
+    return (
+        f"{now:%B}{now.day}-{now:%Y}-{report}-{_report_name_component(name)[:160]}.xlsx"
+    )
 
 
 @contextmanager
@@ -81,10 +84,12 @@ def create_expense_report(
     session_folder: str,
     user_info: SubmissionUserInfo,
     submitted_forms: list[Invoice],
+    *,
+    accepted_at: datetime | None = None,
 ) -> bool:
     """Copy the expense report template to the session folder and populate with user data."""
     template_path = "src/excel_templates/expense_report_template.xlsx"
-    now = datetime.now()
+    now = business_time(accepted_at)
     output_path = Path(session_folder) / _report_filename(
         "ExpenseReport", user_info.name, now
     )
@@ -140,11 +145,13 @@ def create_purchase_request(
     user_info: SubmissionUserInfo,
     submitted_forms: list[Invoice],
     session_folder: str,
+    *,
+    accepted_at: datetime | None = None,
 ) -> str:
     """Create Purchase Request using a template with one tab per submitted form."""
     template_path = "src/excel_templates/purchase_request_template.xlsx"
     output_filename = _report_filename(
-        "PurchaseRequest", user_info.name, datetime.now()
+        "PurchaseRequest", user_info.name, business_time(accepted_at)
     )
     output_path = Path(session_folder) / output_filename
     receipt_names = {f"Receipt{form.form_number}" for form in submitted_forms}
