@@ -16,6 +16,8 @@
 
     {{ notice(upload_error, "error") }}
     <form method="post" enctype="multipart/form-data" class="app-card form-card">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <p>These addresses are for Finance. To change your sign-in or recovery address, open Account settings from Home.</p>
         <div class="form-grid">
             <div class="field">
                 <label for="name" class="field-label">Full Name <span class="required-mark">*</span></label>
@@ -23,12 +25,12 @@
             </div>
 
             <div class="field">
-                <label for="email" class="field-label">McMaster Email <span class="required-mark">*</span></label>
+                <label for="email" class="field-label">Finance contact email <span class="required-mark">*</span></label>
                 <input type="email" id="email" name="email" value="{{ user.email }}" required class="field-control">
             </div>
 
             <div class="field">
-                <label for="personal_email" class="field-label">Personal/E-Transfer Email <span class="required-mark">*</span></label>
+                <label for="personal_email" class="field-label">E-transfer email <span class="required-mark">*</span></label>
                 <input type="email" id="personal_email" name="personal_email" value="{{ user.personal_email }}" required class="field-control">
             </div>
 

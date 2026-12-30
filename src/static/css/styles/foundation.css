@@ -114,8 +114,13 @@ input[type="number"] {
   padding: 28px 0;
 }
 
+.auth-page {
+  min-height: 100dvh;
+  align-content: center;
+}
+
 .auth-shell {
-  width: min(92vw, 500px);
+  width: min(92vw, 520px);
 }
 
 .main-menu-shell {
@@ -131,9 +136,7 @@ input[type="number"] {
   width: min(92vw, 820px);
 }
 
-.app-card,
-.profile-panel,
-.workflow-panel {
+.app-card {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -145,14 +148,79 @@ input[type="number"] {
   padding: 1.15rem;
 }
 
-.auth-card {
+.auth-card,
+#authentication,
+#reset-confirmation {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
-  padding: clamp(1.25rem, 3vw, 2rem);
 }
 
-.auth-card > .notice {
+.auth-card {
+  padding: clamp(1.5rem, 5vw, 2.75rem);
+  overflow-wrap: anywhere;
+  gap: 1.75rem;
+}
+
+#authentication header {
+  margin-bottom: 0.5rem;
+}
+
+.auth-card h1 {
+  font-size: clamp(1.75rem, 6vw, 2.35rem);
+  letter-spacing: -0.035em;
+}
+
+#authentication .field-control,
+.auth-card .button {
+  font-size: 1rem;
+  min-height: 3.15rem;
+}
+
+.auth-link {
+  justify-self: center;
+  color: var(--accent);
+  background: transparent;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  border: none;
+}
+
+.auth-link:hover {
+  text-decoration: underline;
+}
+
+#auth-status {
   margin: 0;
+  color: var(--muted);
+}
+
+#auth-status:empty {
+  display: none;
+}
+
+#reset-confirmation {
+  text-align: center;
+  text-wrap: balance;
+  color: var(--muted);
+}
+
+#reset-confirmation svg {
+  justify-self: center;
+  color: var(--accent);
+}
+
+#reset-email {
+  display: block;
+  margin: 0.25rem 0 1rem;
+  color: var(--ink);
+}
+
+#reset-confirmation a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }
 
 .eyebrow,
@@ -178,12 +246,10 @@ h4 {
   line-height: 1.08;
 }
 
-.auth-card h1,
 .status-card h1 {
   font-size: clamp(2.25rem, 5vw, 3.25rem);
 }
 
-.dashboard-header h1,
 .page-header h1 {
   font-size: clamp(2.15rem, 4.2vw, 3.5rem);
   text-wrap: balance;
@@ -227,16 +293,8 @@ h4 {
   align-self: end;
 }
 
-.section-heading h2 {
-  font-size: clamp(1.6rem, 2.4vw, 2.2rem);
-}
-
 .subtitle,
-.dashboard-help,
-.requester-details,
-.profile-note p,
 .field-help,
-.items-help,
 .muted-copy,
 .card-footer,
 .request-panel p {
@@ -249,7 +307,6 @@ h4 {
   font-size: 1rem;
 }
 
-.dashboard-header,
 .page-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -321,22 +378,10 @@ a.button:hover {
   --button-ink: var(--ink);
 }
 
-.button--danger,
-.button--remove {
+.button--danger {
   --button-bg: transparent;
   --button-ink: var(--danger);
   --button-line: color-mix(in srgb, var(--danger), transparent 45%);
-}
-
-.button--clear {
-  min-height: 44px;
-  --button-ink: var(--muted);
-  padding: 0 0.95rem;
-}
-
-.button--remove {
-  min-width: 78px;
-  padding-inline: 0.7rem;
 }
 
 .button--full {

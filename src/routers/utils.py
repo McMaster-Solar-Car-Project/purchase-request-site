@@ -1,43 +1,103 @@
-"""
-Shared helper utility functions for routers.
-"""
+"""Common session, form and authentication checks."""
 
-from fastapi import Request
+import secrets
+from typing import NamedTuple
+
+from fastapi import Depends, HTTPException, Request
 from fastapi.templating import Jinja2Templates
 from slowapi import Limiter
 from slowapi.util import get_remote_address
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from src.core.assets import STATIC_ASSET_PREFIX
+from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
+from src.db.schema import User, get_db
+from src.services import accounts
 
-templates_dir = "src/templates"
 
-
-def static_asset_context(request: Request) -> dict[str, str]:
-    return {"static_asset_prefix": STATIC_ASSET_PREFIX}
+def template_context(request: Request) -> dict[str, str]:
+    token = request.session.setdefault("csrf", secrets.token_urlsafe(32))
+    return {"static_asset_prefix": STATIC_ASSET_PREFIX, "csrf_token": token}
 
 
 templates = Jinja2Templates(
-    directory=templates_dir, context_processors=[static_asset_context]
+    directory="src/templates", context_processors=[template_context]
 )
+limiter = Limiter(key_func=get_remote_address)
 
 
-class AuthRedirect(Exception):  # noqa: N818  # flow-control, not an error
+async def require_csrf(request: Request):
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        yield
+        return
+    expected = request.session.get("csrf")
+    if not expected:
+        raise HTTPException(403)
+    if request.url.path.startswith("/api/drafts"):
+        tokens = request.headers.getlist("x-csrf-token")
+        if len(tokens) != 1 or not secrets.compare_digest(
+            tokens[0].encode(), expected.encode()
+        ):
+            raise HTTPException(403)
+        yield
+        return
+    # Parse multipart only once. Allow the draft ID, owner and CSRF field even
+    # when every item, invoice and proof-of-payment slot is filled.
+    batch = get_settings().is_testing and request.url.path == "/submit-all-requests"
+    async with request.form(
+        max_files=MAX_FORMS * 2 if batch else 2,
+        max_fields=MAX_FORMS * (MAX_ITEMS_PER_FORM * 5 + 10) + 3 if batch else 20,
+    ) as form:
+        values = form.getlist("csrf_token")
+        if (
+            len(values) != 1
+            or not isinstance(values[0], str)
+            or not secrets.compare_digest(values[0].encode(), expected.encode())
+        ):
+            raise HTTPException(403)
+        yield
+
+
+class AuthRedirect(Exception):  # noqa: N818
     def __init__(self, location: str = "/login") -> None:
         super().__init__(f"Redirecting to {location}")
         self.location = location
 
 
-def get_authenticated_user_email(request: Request) -> str:
-    """Return the authenticated session email or redirect to login."""
-    if not request.session.get("authenticated", False):
-        raise AuthRedirect()
-
-    user_email = request.session.get("user_email")
-    if not isinstance(user_email, str) or not user_email.strip():
-        request.session.clear()
-        raise AuthRedirect()
-    return user_email
+class Principal(NamedTuple):
+    id: int
+    login_email: str
+    session_version: int
 
 
-# Initialize rate limiter based on client IP address
-limiter = Limiter(key_func=get_remote_address)
+def current_member(request: Request, db: Session = Depends(get_db)) -> Principal:
+    user_id = request.session.get("user_id")
+    version = request.session.get("version")
+    uid = request.session.get("uid")
+    signed_in = request.session.get("auth_time")
+    if (
+        type(user_id) is int
+        and type(version) is int
+        and isinstance(uid, str)
+        and type(signed_in) is int
+    ):
+        try:
+            identity = accounts.active_identity(uid, signed_in)
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                raise
+        else:
+            row = db.execute(
+                select(User.id, User.login_email, User.session_version).where(
+                    User.id == user_id,
+                    User.enabled,
+                    User.session_version == version,
+                    User.firebase_uid == uid,
+                    User.login_email == identity.email,
+                )
+            ).one_or_none()
+            if row and row.login_email and identity.approval in ("new", row.id):
+                return Principal(row.id, row.login_email, row.session_version)
+    request.session.clear()
+    raise AuthRedirect()

@@ -1,92 +1,69 @@
-"""Atomically claim submissions so a recovered draft cannot be submitted twice."""
+"""Read owner-scoped receipts and verify the purchase workbook."""
 
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+import re
+from hashlib import sha256
+from pathlib import Path
+from uuid import UUID
 
-from fastapi import HTTPException
-from sqlalchemy import update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.db.schema import DraftSubmission, SessionLocal
-from src.models.user_service import get_user_id_by_email
+from src.core.settings import get_settings
+from src.db.models import Document, DraftSubmission, Reimbursement
 
 
-@dataclass(frozen=True)
-class SubmissionClaim:
-    user_id: int
-    status: str
-    claimed: bool
+def batch_folder(root: Path, reference: str) -> Path:
+    return root.resolve() / f"batch-{UUID(reference)}"
 
 
-def submission_status(db: Session, user_id: int, draft_id: str) -> dict:
-    receipt = db.get(DraftSubmission, (user_id, draft_id))
-    if receipt is None:
-        return {"user_id": user_id, "status": "not_submitted", "stale": False}
-    updated_at = receipt.updated_at.replace(tzinfo=UTC)
-    return {
-        "user_id": user_id,
-        "status": receipt.status,
-        "updated_at": updated_at.isoformat(),
-        "stale": receipt.status == "processing"
-        and datetime.now(UTC) - updated_at >= timedelta(minutes=15),
-    }
+def accepted_batch(db: Session, user_id: int, key: str) -> Reimbursement | None:
+    return db.scalar(
+        select(Reimbursement).filter_by(user_id=user_id, idempotency_key=key)
+    )
 
 
-def claim_submission(email: str, draft_id: str, owner_id: str) -> SubmissionClaim:
-    with SessionLocal() as db:
-        user_id = get_user_id_by_email(db, email)
-        if user_id is None:
-            raise HTTPException(status_code=401, detail="Please log in again")
-        if owner_id != str(user_id):
-            raise HTTPException(status_code=409, detail="The signed-in account changed")
-        now = datetime.now(UTC)
-        db.add(
-            DraftSubmission(
-                user_id=user_id,
-                draft_id=draft_id,
-                status="processing",
-                created_at=now,
-                updated_at=now,
-            )
+def purchase_report(db: Session, reference: str) -> Document | None:
+    return db.scalars(
+        select(Document).filter_by(reference=reference, kind="purchase")
+    ).one_or_none()
+
+
+def report_path(doc: Document | None) -> Path | None:
+    """Check availability for links without reading the workbook."""
+    if (
+        not doc
+        or doc.kind != "purchase"
+        or not re.fullmatch(
+            r"[A-Za-z0-9-]+-PurchaseRequest-[A-Za-z0-9]+\.xlsx", doc.filename
         )
-        try:
-            db.commit()
-            return SubmissionClaim(user_id, "processing", True)
-        except IntegrityError:
-            db.rollback()
-
-        # Only a batch rejected before any external write is safe to retry. The
-        # conditional UPDATE also prevents two tabs from claiming that retry.
-        result = db.execute(
-            update(DraftSubmission)
-            .where(
-                DraftSubmission.user_id == user_id,
-                DraftSubmission.draft_id == draft_id,
-                DraftSubmission.status == "rejected",
-            )
-            .values(status="processing", updated_at=now)
-            .returning(DraftSubmission.draft_id)
-        )
-        claimed_id = result.scalar_one_or_none()
-        db.commit()
-        if claimed_id is not None:
-            return SubmissionClaim(user_id, "processing", True)
-        receipt = db.get(DraftSubmission, (user_id, draft_id))
-        if receipt is None:
-            raise RuntimeError("Submission receipt disappeared during claim")
-        return SubmissionClaim(user_id, receipt.status, False)
+    ):
+        return None
+    folder = batch_folder(get_settings().sessions_root, doc.reference)
+    path = folder / doc.filename
+    try:
+        if (
+            path.resolve() != path
+            or not path.is_file()
+            or path.stat().st_size != doc.size
+        ):
+            return None
+        return path
+    except (OSError, RuntimeError):
+        return None
 
 
-def finish_submission(user_id: int, draft_id: str, status: str) -> None:
-    with SessionLocal() as db:
-        db.execute(
-            update(DraftSubmission)
-            .where(
-                DraftSubmission.user_id == user_id,
-                DraftSubmission.draft_id == draft_id,
-                DraftSubmission.status == "processing",
-            )
-            .values(status=status, updated_at=datetime.now(UTC))
-        )
-        db.commit()
+def verified_report(doc: Document | None) -> bytes | None:
+    path = report_path(doc)
+    if not doc or not path:
+        return None
+    try:
+        content = path.read_bytes()
+        return content if sha256(content).hexdigest() == doc.sha256 else None
+    except OSError:
+        return None
+
+
+def previously_submitted(db: Session, user_id: int, key: str) -> bool:
+    """A previous or uncertain delivery must never be sent a second time."""
+    receipt = db.get(DraftSubmission, (user_id, key))
+    return receipt is not None and receipt.status != "rejected"

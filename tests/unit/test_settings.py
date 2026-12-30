@@ -1,21 +1,30 @@
+import json
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from google.auth.credentials import AnonymousCredentials
 from pydantic import ValidationError
 
 from src.core.settings import Settings
+from src.services import accounts, finance
 
 
 def _settings(environment: str = "testing", **overrides: object) -> Settings:
     values: dict[str, object] = {
         "ENVIRONMENT": environment,
+        "PUBLIC_ORIGIN": "https://claims.example.org",
+        "FIREBASE_PROJECT_ID": "club-purchase",
+        "FIREBASE_API_KEY": "synthetic",
+        "FIREBASE_BROWSER_EMULATOR": "",
         "DATABASE_URL": "postgresql://user:password@database.example/app",
         "HOST": "0.0.0.0",
         "GOOGLE_SHEET_ID": "sheet-id",
         "GOOGLE_DRIVE_FOLDER_ID": "production-folder-id",
         "GOOGLE_TEST_DRIVE_FOLDER_ID": "test-folder-id",
-        "GOOGLE_SETTINGS__PROJECT_ID": "project-id",
+        "GOOGLE_SETTINGS__PROJECT_ID": "club-purchase",
         "GOOGLE_SETTINGS__PRIVATE_KEY": "private-key",
         "GOOGLE_SETTINGS__CLIENT_EMAIL": "client@example.com",
         "GOOGLE_SETTINGS__PRIVATE_KEY_ID": "private-key-id",
@@ -119,3 +128,138 @@ def test_production_still_requires_google_credentials() -> None:
             SESSION_SECRET="stable-production-secret-123456789",
             GOOGLE_SETTINGS__PRIVATE_KEY="",
         )
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["src/static", "src/static/recovery", "src/static/css/../recovery", "src"],
+)
+def test_private_files_cannot_overlap_public_assets(relative):
+    with pytest.raises(ValidationError, match="public static files"):
+        _settings(SESSIONS_ROOT=relative)
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://example.org",
+        "https://example.org/path",
+        "https://example.org?user=1",
+        "https://a@example.org",
+        "https://example.org/#fragment",
+        "https://bad host",
+        "https://example.org:0",
+    ],
+)
+def test_invalid_public_origin_rejected(origin):
+    with pytest.raises(ValidationError):
+        _settings(PUBLIC_ORIGIN=origin)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"FIREBASE_PROJECT_ID": "demo-purchase"},
+        {"FIREBASE_API_KEY": ""},
+        {"FIREBASE_BROWSER_EMULATOR": "http://localhost:9099"},
+        {"GOOGLE_SETTINGS__PROJECT_ID": "other-project"},
+    ],
+)
+def test_production_requires_firebase(monkeypatch, overrides):
+    monkeypatch.delenv("FIREBASE_AUTH_EMULATOR_HOST", raising=False)
+    settings = _settings(
+        "production", SESSION_SECRET="stable-production-secret-123456789", **overrides
+    )
+    with pytest.raises(ValueError, match="FIREBASE"):
+        settings.require_firebase()
+
+
+def test_production_refuses_unsigned_emulator_tokens(monkeypatch):
+    settings = _settings(
+        "production", SESSION_SECRET="stable-production-secret-123456789"
+    )
+    monkeypatch.setenv("FIREBASE_AUTH_EMULATOR_HOST", "firebase:9099")
+    with pytest.raises(ValueError, match="emulators"):
+        settings.require_firebase()
+    monkeypatch.delenv("FIREBASE_AUTH_EMULATOR_HOST")
+    settings.require_firebase()
+
+
+@pytest.mark.parametrize("separate_drive", [False, True])
+def test_google_account_routing(monkeypatch, separate_drive):
+    monkeypatch.delenv("FIREBASE_AUTH_EMULATOR_HOST", raising=False)
+    uploader = {
+        "project_id": "old-project",
+        "client_email": "uploader@example.org",
+        "private_key": "synthetic",
+    }
+    settings = _settings(
+        "production",
+        SESSION_SECRET="stable-production-secret-123456789",
+        DRIVE_SERVICE_ACCOUNT_JSON=json.dumps(uploader) if separate_drive else "",
+    )
+    monkeypatch.setattr(accounts, "get_settings", lambda: settings)
+    monkeypatch.setattr(finance, "get_settings", lambda: settings)
+    certificate = Mock()
+    monkeypatch.setattr(accounts.credentials, "Certificate", certificate)
+    monkeypatch.setattr(accounts.firebase_admin, "initialize_app", Mock())
+    accounts.firebase_app.__wrapped__()
+    certificate.assert_called_once_with(settings.google_service_account_info)
+
+    credentials = Mock(side_effect=lambda *_args, **_kwargs: AnonymousCredentials())
+    monkeypatch.setattr(finance.Credentials, "from_service_account_info", credentials)
+    with closing(finance.Finance()):
+        clients = {
+            call.kwargs["scopes"][0]: call.args[0]["client_email"]
+            for call in credentials.call_args_list
+        }
+    assert clients == {
+        "https://www.googleapis.com/auth/drive": (
+            uploader["client_email"] if separate_drive else "client@example.com"
+        ),
+        "https://www.googleapis.com/auth/spreadsheets": "client@example.com",
+    }
+
+
+def test_bad_drive_override_never_falls_back_or_logs_the_key():
+    settings = _settings(
+        "production",
+        SESSION_SECRET="stable-production-secret-123456789",
+        GOOGLE_SETTINGS__PRIVATE_KEY="private-test-value",
+        DRIVE_SERVICE_ACCOUNT_JSON='{"private_key":"private-test-value"}',
+    )
+    assert "private-test-value" not in repr(settings)
+    with pytest.raises(ValueError, match="^Check DRIVE_SERVICE_ACCOUNT_JSON$"):
+        _ = settings.drive_service_account_info
+    with pytest.raises(ValueError, match="production only"):
+        _ = _settings(DRIVE_SERVICE_ACCOUNT_JSON="{}").drive_service_account_info
+
+
+def test_drive_oauth_never_falls_back_or_exposes_bad_credentials():
+    prod = {"SESSION_SECRET": "stable-production-secret-123456789"}
+    settings = _settings("production", **prod, DRIVE_OAUTH_JSON="private-test-value")
+    assert "private-test-value" not in repr(settings)
+    with pytest.raises(ValueError, match="^Check DRIVE_OAUTH_JSON$"):
+        _ = settings.drive_grant
+    with pytest.raises(ValueError, match="requires production"):
+        _ = _settings(DRIVE_OAUTH_JSON="{}").drive_grant
+    settings = _settings(
+        "production", **prod, DRIVE_OAUTH_JSON="{}", DRIVE_SERVICE_ACCOUNT_JSON="{}"
+    )
+    with pytest.raises(ValueError, match="empty DRIVE_SERVICE_ACCOUNT_JSON"):
+        _ = settings.drive_grant
+
+
+def test_http_origin_only_allowed_on_test_loopback():
+    _settings(PUBLIC_ORIGIN="http://localhost:8080")
+    with pytest.raises(ValidationError, match="HTTPS"):
+        _settings("production", PUBLIC_ORIGIN="http://localhost:8080")
+
+
+def test_firebase_emulator_requires_local_database(monkeypatch):
+    monkeypatch.setenv("FIREBASE_AUTH_EMULATOR_HOST", "firebase:9099")
+    with pytest.raises(ValueError, match="local database"):
+        _settings(
+            FIREBASE_PROJECT_ID="demo-purchase",
+            FIREBASE_BROWSER_EMULATOR="http://127.0.0.1:9099",
+        ).require_firebase()

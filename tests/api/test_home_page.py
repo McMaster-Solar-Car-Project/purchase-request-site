@@ -11,7 +11,8 @@ def test_home_page_renders_main_menu(signed_in_client) -> None:
     assert "Open Dashboard" not in response.text
     assert 'href="/dashboard"' in response.text
     assert 'href="/edit-profile"' in response.text
-    assert 'href="/logout"' in response.text
+    assert 'action="/logout"' in response.text
+    assert 'href="/account"' in response.text
     assert "Your profile is incomplete" not in response.text
 
 

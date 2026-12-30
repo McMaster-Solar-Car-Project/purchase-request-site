@@ -1,29 +1,41 @@
-import logging
-from datetime import datetime
+from functools import cache
+from pathlib import Path
 
-from sqlalchemy import (
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Integer,
-    LargeBinary,
-    String,
-    Text,
-    create_engine,
-)
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.orm import sessionmaker
 
 from src.core.settings import get_settings
+from src.db.models import (
+    PDF_HEADER,
+    PNG_HEADER,
+    Base,
+    ClaimDraft,
+    DeliveryAudit,
+    DeliveryStep,
+    Document,
+    DraftSubmission,
+    Receipt,
+    ReceiptItem,
+    Reimbursement,
+    User,
+    normalize_postgres_url,
+)
 
-logger = logging.getLogger(__name__)
-PNG_HEADER = b"\x89PNG\r\n\x1a\n"
-PDF_HEADER = b"%PDF-"
+__all__ = [
+    "PDF_HEADER",
+    "PNG_HEADER",
+    "Base",
+    "DraftSubmission",
+    "SessionLocal",
+    "User",
+    "check_database",
+    "engine",
+    "get_db",
+]
 
-
-def _normalize_postgres_url(url: str) -> str:
-    if url.startswith(("postgres://", "postgresql://", "postgresql+psycopg2://")):
-        return "postgresql+psycopg://" + url.split("://", 1)[1]
-    return url
+_normalize_postgres_url = normalize_postgres_url
 
 
 def _resolve_database_url() -> str:
@@ -40,6 +52,7 @@ DATABASE_URL = _resolve_database_url()
 
 engine = create_engine(
     DATABASE_URL,
+    hide_parameters=True,
     pool_pre_ping=True,
     pool_recycle=300,
 )
@@ -52,65 +65,6 @@ SessionLocal = sessionmaker(
 )
 
 
-class Base(DeclarativeBase):
-    """Base class for all database models."""
-
-    pass
-
-
-class User(Base):
-    """User model for storing user profiles."""
-
-    __tablename__ = "users"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    name: Mapped[str] = mapped_column(String(255), nullable=False)
-    email: Mapped[str] = mapped_column(
-        String(255), nullable=False, unique=True, index=True
-    )
-    personal_email: Mapped[str] = mapped_column(String(255), nullable=False)
-    address: Mapped[str] = mapped_column(Text, nullable=False)
-    team: Mapped[str] = mapped_column(String(100), nullable=False)
-    password: Mapped[str] = mapped_column(String(255), nullable=False)
-    signature_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=True)
-    void_cheque: Mapped[bytes] = mapped_column(LargeBinary, nullable=True)
-
-    @property
-    def has_valid_signature(self) -> bool:
-        return bool(self.signature_data) and self.signature_data.startswith(PNG_HEADER)
-
-    @property
-    def has_valid_void_cheque(self) -> bool:
-        return bool(self.void_cheque) and self.void_cheque.startswith(PDF_HEADER)
-
-    def __repr__(self) -> str:
-        return f"<User(id={self.id}, name='{self.name}', email='{self.email}')>"
-
-
-class DraftSubmission(Base):
-    """Submission receipts, without locally saved draft contents or attachments."""
-
-    __tablename__ = "draft_submissions"
-    __table_args__ = (
-        CheckConstraint(
-            "status IN ('processing', 'succeeded', 'rejected', 'needs_review')",
-            name="draft_submission_status",
-        ),
-    )
-
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
-    )
-    draft_id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    status: Mapped[str] = mapped_column(String(20), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )
-
-
 def get_db():
     """Yield a database session (for use as a FastAPI dependency)."""
     db = SessionLocal()
@@ -120,7 +74,30 @@ def get_db():
         db.close()
 
 
-def init_database():
-    """Initialize the database by creating tables if they don't exist."""
-    Base.metadata.create_all(bind=engine)
-    logger.info("✅ Database initialized successfully")
+@cache
+def migration_head() -> str:
+    config = Config(Path(__file__).resolve().parents[2] / "alembic.ini")
+    head = ScriptDirectory.from_config(config).get_current_head()
+    if not head:
+        raise RuntimeError("No Alembic head in this image")
+    return head
+
+
+def check_database() -> None:
+    """Read the release revision and verify access to the mapped columns."""
+    with engine.connect() as connection:
+        versions = connection.scalars(text("SELECT version_num FROM alembic_version"))
+        if versions.all() != [migration_head()]:
+            raise RuntimeError("Database is not at this release's Alembic head")
+        for table in (
+            User,
+            DraftSubmission,
+            Reimbursement,
+            Receipt,
+            ReceiptItem,
+            Document,
+            DeliveryStep,
+            ClaimDraft,
+            DeliveryAudit,
+        ):
+            connection.execute(select(table).limit(0))

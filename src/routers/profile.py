@@ -10,10 +10,10 @@ from sqlalchemy.orm import Session
 from src.core.settings import format_upload_size, get_settings
 from src.db.schema import get_db
 from src.models.user_service import (
-    get_user_by_email,
+    get_user_by_id,
     get_user_signature_as_data_url,
 )
-from src.routers.utils import get_authenticated_user_email, templates
+from src.routers.utils import Principal, current_member, templates
 from src.services.profile_updates import ProfileUploadSizeError, update_user_profile
 
 logger = logging.getLogger(__name__)
@@ -26,9 +26,9 @@ def edit_profile_get(
     request: Request,
     error: str | None = None,
     db: Session = Depends(get_db),
-    authenticated_email: str = Depends(get_authenticated_user_email),
+    account: Principal = Depends(current_member),
 ):
-    user = get_user_by_email(db, authenticated_email)
+    user = get_user_by_id(db, account.id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -69,9 +69,9 @@ def edit_profile_post(
     signature: UploadFile = File(None),
     void_cheque: UploadFile = File(None),
     db: Session = Depends(get_db),
-    authenticated_email: str = Depends(get_authenticated_user_email),
+    account: Principal = Depends(current_member),
 ):
-    user = get_user_by_email(db, authenticated_email)
+    user = get_user_by_id(db, account.id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -87,19 +87,17 @@ def edit_profile_post(
             void_cheque=void_cheque,
         )
 
-        updated_email = user.email
         db.commit()
-        request.session["user_email"] = updated_email
 
         return RedirectResponse(url="/home?updated=true", status_code=303)
 
     except ProfileUploadSizeError as exc:
         error = f"{exc.field}_too_large"
     except ValueError as exc:
-        logger.warning(f"Profile update rejected for {authenticated_email}: {exc}")
+        logger.warning(f"Profile update rejected for {account.id}: {exc}")
         error = "update_failed"
     except Exception:
-        logger.exception(f"Error updating profile for {authenticated_email}")
+        logger.exception(f"Error updating profile for {account.id}")
         error = "update_failed"
 
     db.rollback()
