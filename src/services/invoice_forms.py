@@ -25,6 +25,9 @@ class SubmissionError(Exception):
 
 @dataclass(frozen=True)
 class InvoiceForm:
+    number: (
+        int  # Consecutive receipt number. Invoice.form_number preserves the input slot.
+    )
     invoice: Invoice
     receipt: UploadFile
     proof: UploadFile | None
@@ -82,7 +85,9 @@ def _items(data: FormData, number: int, rows: set[int]) -> list[SubmissionLineIt
     return items
 
 
-def _parse_invoice(data: FormData, number: int, rows: set[int]) -> InvoiceForm | None:
+def _parse_invoice(
+    data: FormData, number: int, rows: set[int], receipt_number: int
+) -> InvoiceForm | None:
     def field(name: str, default: str = "") -> str:
         return _text(data.get(f"{name}_{number}"), default)
 
@@ -133,16 +138,18 @@ def _parse_invoice(data: FormData, number: int, rows: set[int]) -> InvoiceForm |
                 **amounts,
             }
         )
-        _check_amounts(invoice)
+        check_amounts(invoice)
     except (ValidationError, InvalidOperation) as exc:
         raise SubmissionError(
             "invalid_submission", f"Invalid invoice {number}"
         ) from exc
 
-    return InvoiceForm(invoice, receipt, proof if invoice.is_usd else None)
+    return InvoiceForm(
+        receipt_number, invoice, receipt, proof if invoice.is_usd else None
+    )
 
 
-def _check_amounts(invoice: Invoice) -> None:
+def check_amounts(invoice: Invoice) -> None:
     number = invoice.form_number
     # Calculated subtotals have the same eight whole digits as posted money fields.
     if invoice.subtotal_amount >= Decimal("100000000"):
@@ -163,7 +170,7 @@ def parse_invoices(data: FormData, minimum_cad: Decimal) -> list[InvoiceForm]:
     rows = _item_numbers(data)
     forms = []
     for number in range(1, MAX_FORMS + 1):
-        form = _parse_invoice(data, number, rows[number])
+        form = _parse_invoice(data, number, rows[number], len(forms) + 1)
         if form:
             forms.append(form)
     if not forms:

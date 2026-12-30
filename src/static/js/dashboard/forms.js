@@ -1,0 +1,152 @@
+const root = document.getElementById("claims");
+const list = document.getElementById("purchases");
+const template = name => document.getElementById(name + "-template").content.firstElementChild.cloneNode(true);
+const write = (parent, selector, value) => { parent.querySelector(selector).textContent = value; };
+
+export function currency(card) {
+    const code = card.querySelector('[data-field="currency"]').value;
+    for (const section of card.querySelectorAll("[data-currency]")) {
+        section.hidden = section.dataset.currency !== code;
+    }
+    const proof = card.querySelector('[data-kind="proof"]');
+    const retained = code === "CAD" && !proof.querySelector(".saved-file").hidden;
+    if (retained) proof.hidden = false;
+    proof.querySelector("label").hidden = retained;
+    proof.querySelector(".unused-proof").hidden = !retained;
+}
+
+function fieldKey(input) {
+    const row = input.closest(".purchase-line");
+    return row ? row.dataset.id + "." + input.dataset.field : input.dataset.field || input.closest(".evidence").dataset.kind;
+}
+
+export function render(state, open) {
+    list.replaceChildren();
+    state.invoices.forEach((invoice, i) => {
+        const card = template("purchase");
+        card.dataset.id = invoice.id;
+        card.open = invoice.id === open;
+        write(card, ".ordinal", String(i + 1).padStart(2, "0"));
+        for (const item of invoice.items) {
+            const line = template("line");
+            line.dataset.id = item.id;
+            card.querySelector(".lines").append(line);
+        }
+        for (const input of card.querySelectorAll("input,select")) {
+            const key = fieldKey(input);
+            input.id = `entry-${invoice.id}-${key}`;
+            if (input.type === "date") input.max = root.dataset.today;
+            const error = input.closest("label").querySelector(".field-error");
+            if (error) {
+                error.id = input.id + "-error";
+                input.setAttribute("aria-describedby", error.id);
+            }
+            if (input.type !== "file") {
+                const item = input.closest(".purchase-line");
+                const data = item ? invoice.items.find(row => row.id === item.dataset.id) : invoice;
+                input.value = data[input.dataset.field];
+            }
+        }
+        for (const file of state.attachments.filter(f => f.invoice_id === invoice.id)) {
+            const area = card.querySelector(`[data-kind="${file.kind}"]`);
+            area.querySelector(".saved-file").hidden = false;
+            const link = area.querySelector("a");
+            link.href = `/api/drafts/${state.id}/files/${file.id}`;
+            link.textContent = file.name;
+            write(area, ".choose-file", "Replace file");
+        }
+        card.querySelector('[data-action="add-line"]').disabled = invoice.items.length >= Number(root.dataset.maxItems);
+        currency(card);
+        list.append(card);
+    });
+    refresh(state);
+}
+
+export function values(card) {
+    const invoice = { id: card.dataset.id, items: [] };
+    for (const line of card.querySelectorAll(".purchase-line")) invoice.items.push({ id: line.dataset.id });
+    for (const input of card.querySelectorAll("[data-field]")) {
+        const line = input.closest(".purchase-line");
+        const target = line ? invoice.items.find(item => item.id === line.dataset.id) : invoice;
+        target[input.dataset.field] = input.value;
+    }
+    return invoice;
+}
+
+export function errors(card, state, all = false) {
+    const issues = state.previews[card.dataset.id].errors;
+    for (const input of card.querySelectorAll("input")) {
+        const message = issues[fieldKey(input)];
+        const label = input.closest("label").querySelector(".field-error");
+        const show = message && (all || input.dataset.touched);
+        label.textContent = show ? message : "";
+        input.setAttribute("aria-invalid", String(Boolean(show)));
+        if (all) input.dataset.touched = "true";
+    }
+    return card.querySelector('[aria-invalid="true"]');
+}
+
+export function refresh(state) {
+    const count = state.invoices.length;
+    write(root, "#count", count);
+    write(root, "#total", state.total);
+    root.querySelector("#progress").value = state.total;
+    const below = Number(state.remaining) > 0;
+    write(root, "#remaining", below ? `$${state.remaining} CAD to reach the minimum` : "Minimum reached");
+    write(root, ".compact-total", `$${state.total} CAD · ${below ? `$${state.remaining} to go` : "Minimum reached"}`);
+    const missing = Object.values(state.previews).filter(p => Object.keys(p.errors).length).length;
+    write(root, "#readiness", missing ? `${missing} incomplete. Check the highlighted receipts.` : state.ready ? "Ready for review" : "Add purchases to continue.");
+    root.querySelector("#review").disabled = !state.ready;
+    root.querySelector("#add").disabled = count >= Number(root.dataset.maxForms);
+    root.querySelector(".ledger-footer").hidden = !state.id;
+    root.querySelector("#empty").hidden = count !== 0;
+    for (const card of list.children) {
+        const invoice = state.invoices.find(p => p.id === card.dataset.id);
+        const summary = state.previews[invoice.id];
+        write(card, ".vendor", invoice.vendor_name.trim() || "New receipt");
+        write(card, ".when", (invoice.purchase_date || "Date missing") + " · " + invoice.currency);
+        write(card, ".amount", summary.amount ? `$${summary.amount} CAD` : "Amount missing");
+        write(card, ".line-sum", summary.subtotal ? `Item subtotal  $${summary.subtotal} ${invoice.currency}` : "");
+        const issue = summary.errors;
+        const complete = !Object.keys(issue).length;
+        const evidence = [issue.receipt, issue.proof].filter(Boolean).join(" ");
+        write(card, ".completion", complete ? "Complete" : "Incomplete · " + (evidence || Object.values(issue)[0]));
+        card.classList.toggle("complete", complete);
+        errors(card, state);
+    }
+}
+
+export function review(state) {
+    const section = root.querySelector("#review-purchases");
+    section.replaceChildren();
+    const append = (parent, tag, text) => {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        parent.append(el);
+        return el;
+    };
+    state.invoices.forEach((p, i) => {
+        const article = append(section, "article", "");
+        article.className = "review-line";
+        append(article, "h2", `${i+1}. ${p.vendor_name} · $${state.previews[p.id].amount} CAD`);
+        append(article, "p", `${p.purchase_date} · ${p.currency}`);
+        const items = append(article, "ul", "");
+        for (const line of p.items) append(items, "li", `${line.name} · ${line.usage} · ${line.quantity} × $${line.price} ${p.currency}`);
+        append(article, "p", p.currency === "USD" ?
+            `Fees $${p.us_additional_fees || 0} USD · Actual charge $${p.total_cad_amount} CAD` :
+            `Discount $${p.discount_amount || 0} · HST/GST $${p.hst_gst_amount || 0} · Shipping $${p.shipping_amount || 0}`);
+        for (const doc of state.attachments.filter(f => f.invoice_id === p.id && (f.kind === "receipt" || p.currency === "USD"))) {
+            const link = append(article, "a", (doc.kind === "receipt" ? "Receipt · " : "Proof of payment · ") + doc.name);
+            link.href = `/api/drafts/${state.id}/files/${doc.id}`;
+        }
+    });
+    const profile = root.querySelector("#review-profile");
+    profile.replaceChildren();
+    const user = state.profile;
+    append(profile, "h2", user.name + " · " + user.team);
+    append(profile, "p", user.address);
+    append(profile, "p", "Finance contact · " + user.email);
+    append(profile, "p", "E-transfer · " + user.transfer);
+    append(profile, "p", "Your saved signature and void cheque will be included.");
+    write(root, "#review-total", `$${state.total} CAD`);
+}

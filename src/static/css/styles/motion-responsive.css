@@ -18,38 +18,15 @@
 
 @media (prefers-reduced-motion: reduce) {
   .button,
-  .main-menu-action,
-  .toggle-glyph {
+  .main-menu-action {
     transition: none;
   }
 
   .button:hover:enabled,
   a.button:hover,
   .main-menu-action:hover,
-  .main-menu-action:focus-visible,
-  .invoice-header .toggle-glyph {
+  .main-menu-action:focus-visible {
     transform: none;
-  }
-}
-
-@media (max-width: 1100px) {
-  .dashboard-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .profile-panel {
-    position: static;
-  }
-
-  .requester-details {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 1.5rem;
-  }
-}
-
-@container (max-width: 46rem) {
-  .item-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -58,24 +35,12 @@
     padding-block: 24px 44px;
   }
 
-  .dashboard-header,
   .page-header {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .action-bar {
     justify-content: flex-start;
-  }
-
-  .section-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-
-  .dashboard-help {
-    max-width: 60ch;
-    text-align: left;
   }
 }
 
@@ -90,16 +55,13 @@
     gap: 0.75rem;
   }
 
-  .main-menu-logout {
-    justify-self: start;
+  .main-menu-header .action-bar {
+    justify-content: flex-start;
   }
 
   .main-menu-actions,
   .document-grid,
-  .upload-grid,
-  .form-grid,
-  .invoice-grid,
-  .requester-details {
+  .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -107,44 +69,9 @@
     min-height: 0;
   }
 
-  .requester-details .meta-row {
-    grid-template-columns: 6.1rem minmax(0, 1fr);
-    align-items: baseline;
-    column-gap: 0.5rem;
-    font-size: 0.9375rem;
-  }
-
-  .workflow-panel,
-  .profile-panel,
-  .invoice-content,
   .request-panel,
   .document-panel {
     padding: 0.75rem;
-  }
-
-  .invoice-header {
-    padding-inline: 0.75rem;
-  }
-
-  .panel-heading {
-    align-items: center;
-    gap: 0.6rem;
-  }
-
-  .panel-heading .button {
-    flex-shrink: 0;
-  }
-
-  .draft-toolbar .notice {
-    flex-basis: 100%;
-  }
-
-  .item-input-group:nth-child(-n+2) {
-    grid-column: 1 / -1;
-  }
-
-  .financial-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .button--primary {

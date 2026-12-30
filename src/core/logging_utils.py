@@ -3,14 +3,15 @@
 import logging
 import sys
 
-import sentry_sdk.logger
-
 LOGIN_SUCCEEDED = "Login succeeded"
 PURCHASE_REQUEST_SUBMITTED = "Purchase request submitted"
+_activity_enabled = False
 
 
 def configure_logging() -> None:
     """Configure standard logging once, writing container-friendly logs to stdout."""
+    # Keep authentication request URLs out of logs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.basicConfig(
         level=logging.INFO,
         format="[%(asctime)s] [%(levelname)s] %(name)s: %(message)s",
@@ -20,6 +21,10 @@ def configure_logging() -> None:
 
 
 def log_user_activity(action: str, email: str) -> None:
+    if not _activity_enabled:
+        return
+    import sentry_sdk.logger
+
     sentry_sdk.logger.info(action, attributes={"account_email": email})
 
 
@@ -33,6 +38,12 @@ def _activity_log_only(log, _hint):
 
 
 def configure_sentry(dsn: str | None) -> None:
+    global _activity_enabled
+    _activity_enabled = bool(dsn)
+    if not dsn:
+        return
+    import sentry_sdk
+
     sentry_sdk.init(
         dsn=dsn,
         default_integrations=False,

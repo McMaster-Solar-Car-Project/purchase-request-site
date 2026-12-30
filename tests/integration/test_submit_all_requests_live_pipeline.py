@@ -1,11 +1,14 @@
 """Explicitly opted-in submission to the configured Google test destinations."""
 
 import os
+from contextlib import closing
 from uuid import uuid4
 
 import pytest
 
-from src.services import submission_workflow
+from src.db.models import Reimbursement
+from src.services import delivery, submission_workflow
+from src.services.finance import Finance
 
 
 @pytest.mark.skipif(
@@ -13,7 +16,7 @@ from src.services import submission_workflow
     reason="Live submission disabled",
 )
 def test_submit_all_requests_live_pipeline(
-    monkeypatch, tmp_path, signed_in_client
+    monkeypatch, tmp_path, signed_in_client, site
 ) -> None:
     settings = submission_workflow.get_settings().model_copy(
         update={"sessions_root": tmp_path / "sessions"}
@@ -25,6 +28,7 @@ def test_submit_all_requests_live_pipeline(
     response = signed_in_client.post(
         "/submit-all-requests",
         data={
+            "csrf_token": "test-csrf",
             "draft_id": draft_id,
             "draft_owner_id": "1",
             "vendor_name_1": "Live Integration Vendor",
@@ -52,6 +56,14 @@ def test_submit_all_requests_live_pipeline(
 
     assert response.status_code == 303
     assert response.headers["location"] == f"/success?submission_id={draft_id}"
-    status = signed_in_client.get(f"/draft-submissions/{draft_id}").json()
-    assert status["status"] == "succeeded"
-    assert not any(settings.sessions_root.iterdir())
+    reference = response.headers["X-Reimbursement-Reference"]
+    with site[1]() as db:
+        assert db.get_one(Reimbursement, reference).status == "received"
+    monkeypatch.setattr(delivery, "SessionLocal", site[1])
+    monkeypatch.setattr(delivery, "get_settings", lambda: settings)
+    work = delivery.claim()
+    assert work and work.reference == reference
+    with closing(Finance()) as client:
+        delivery.deliver(work, client)
+    with site[1]() as db:
+        assert db.get_one(Reimbursement, reference).status == "delivered"

@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -6,14 +5,13 @@ import pytest
 
 from src.core.assets import STATIC_ASSET_PREFIX
 from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM
+from src.db.models import Document, Receipt, ReceiptItem, Reimbursement
 from src.db.schema import DraftSubmission, User
-from src.routers import dashboard, download
-from src.services import submission_tracking
-from src.services.submission_workflow import SubmissionWorkflowResult
+from src.routers import dashboard
 
 
 def tracked_data(draft_id):
-    return {"draft_id": draft_id, "draft_owner_id": "1"}
+    return {"csrf_token": "test-csrf", "draft_id": draft_id, "draft_owner_id": "1"}
 
 
 def test_dashboard_uses_versioned_assets_instead_of_cached_legacy_urls(site):
@@ -46,171 +44,92 @@ def test_dashboard_requires_valid_stored_document_headers(site, column, value):
     assert 'id="draft-fields"' not in page.text
 
 
-def test_status_requires_login_and_does_not_expose_other_accounts(site):
-    client, sessions = site
-    draft_id = str(uuid4())
-    assert client.get(f"/draft-submissions/{draft_id}").status_code == 401
-    client.get("/test-login/1")
-    claim = submission_tracking.claim_submission("user1@example.com", draft_id, "1")
-    submission_tracking.finish_submission(claim.user_id, draft_id, "succeeded")
-    response = client.get(f"/draft-submissions/{draft_id}")
-    assert response.json()["status"] == "succeeded"
-    assert response.headers["cache-control"] == "no-store"
-    client.get("/test-login/2")
-    assert client.get(f"/draft-submissions/{draft_id}").json() == {
-        "user_id": 2,
-        "status": "not_submitted",
-        "stale": False,
+def payload(key, price="100", content=b"%PDF-test", owner="1"):
+    return {
+        "data": {
+            **tracked_data(key),
+            "draft_owner_id": owner,
+            "vendor_name_1": "Vendor",
+            "purchase_date_1": "2024-02-12",
+            "item_name_1_1": "Cable",
+            "item_usage_1_1": "Sensors",
+            "item_price_1_1": price,
+            "item_quantity_1_1": "1",
+        },
+        "files": {"invoice_file_1": ("one.pdf", content, "application/pdf")},
     }
-    assert (
-        client.get(f"/success?submission_id={draft_id}").headers["location"]
-        == "/dashboard"
-    )
-    with sessions() as db:
-        db.get(User, 1).email = "renamed@example.com"
-        db.commit()
+
+
+def legacy(sessions, key, status, age=0):
+    with sessions.begin() as db:
+        now = datetime.now(UTC) - timedelta(minutes=age)
+        db.add(
+            DraftSubmission(
+                user_id=1, draft_id=key, status=status, created_at=now, updated_at=now
+            )
+        )
+
+
+@pytest.mark.parametrize("status", ["succeeded", "processing", "needs_review"])
+def test_prior_delivery_blocks_even_stale_replays(site, status):
+    client, sessions = site
+    key = str(uuid4())
     client.get("/test-login/1")
-    assert client.get(f"/draft-submissions/{draft_id}").json()["status"] == "succeeded"
+    legacy(sessions, key, status, 16)
+    response = client.post("/submit-all-requests", **payload(key))
+    assert response.status_code == 409
+    with sessions() as db:
+        assert db.query(Reimbursement).count() == 0
 
 
-def test_success_is_committed_and_duplicate_submission_does_not_run_again(
+def test_correct_then_retry_after_profile_change_and_conflicting_reuse(
     site, monkeypatch
 ):
     client, sessions = site
     client.get("/test-login/1")
-    draft_id = str(uuid4())
-    calls = []
+    key = str(uuid4())
     activity = []
     monkeypatch.setattr(
         dashboard, "log_user_activity", lambda *args: activity.append(args)
     )
-
-    async def submit(_form, _email):
-        with sessions() as db:
-            assert db.get(DraftSubmission, (1, draft_id)).status == "processing"
-        calls.append(True)
-        return SubmissionWorkflowResult("succeeded")
-
-    monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
-    for _ in range(2):
-        response = client.post("/submit-all-requests", data=tracked_data(draft_id))
-        assert response.status_code == 303
-        assert response.headers["location"] == f"/success?submission_id={draft_id}"
-    assert len(calls) == 1
-    assert activity == [("Purchase request submitted", "user1@example.com")]
-    assert client.get(f"/draft-submissions/{draft_id}").json()["status"] == "succeeded"
-    page = client.get(f"/success?submission_id={draft_id}")
-    assert f'data-id="{draft_id}"' in page.text
-    assert 'data-owner="1"' in page.text
-    assert 'id="submitted-draft"' not in client.get("/success").text
-
-
-def test_validation_rejection_can_be_corrected_and_retried(site, monkeypatch):
-    client, _ = site
-    client.get("/test-login/1")
-    draft_id = str(uuid4())
-    activity = []
-    monkeypatch.setattr(
-        dashboard, "log_user_activity", lambda *args: activity.append(args)
-    )
-    outcomes = iter(
-        [
-            SubmissionWorkflowResult("rejected", error_code="below_minimum"),
-            SubmissionWorkflowResult("succeeded"),
-        ]
-    )
-
-    async def submit(_form, _email):
-        return next(outcomes)
-
-    monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
-    response = client.post("/submit-all-requests", data=tracked_data(draft_id))
-    assert response.headers["location"] == "/dashboard?error=below_minimum"
-    assert client.get(f"/draft-submissions/{draft_id}").json()["status"] == "rejected"
-    assert not activity
-    client.post("/submit-all-requests", data=tracked_data(draft_id))
-    assert client.get(f"/draft-submissions/{draft_id}").json()["status"] == "succeeded"
-
-
-def test_old_confirmation_cannot_download_a_later_report(site, monkeypatch):
-    client, _ = site
-    client.get("/test-login/1")
-
-    async def submit(form, _email):
-        return SubmissionWorkflowResult(
-            "succeeded",
-            download_info={
-                "excel_file": "report.xlsx",
-                "drive_folder_id": str(form["draft_id"]),
-            },
-        )
-
-    monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
-    monkeypatch.setattr(
-        download, "download_file_from_drive", lambda folder, _: folder.encode()
-    )
-    first, second = str(uuid4()), str(uuid4())
-    for draft_id in (first, second):
-        client.post("/submit-all-requests", data=tracked_data(draft_id))
-        assert (
-            f'href="/download-excel?submission_id={draft_id}"'
-            in client.get(f"/success?submission_id={draft_id}").text
-        )
-    assert "/download-excel" not in client.get(f"/success?submission_id={first}").text
-    assert client.get("/download-excel").status_code == 404
-    assert client.get(f"/download-excel?submission_id={first}").status_code == 404
+    legacy(sessions, key, "rejected")
+    submit = "/submit-all-requests"
+    assert client.post(submit, **payload(key, "1")).json()["error"] == "below_minimum"
+    first = client.post(submit, **payload(key))
+    ref = first.headers["x-reimbursement-reference"]
+    assert first.headers["location"] == f"/success?submission_id={key}"
+    with sessions.begin() as db:
+        db.get(User, 1).void_cheque = None
+        db.get(User, 1).name = "Changed"
     assert (
-        client.get(f"/download-excel?submission_id={second}").content == second.encode()
+        client.post(submit, **payload(key)).headers["x-reimbursement-reference"] == ref
     )
-
-
-@pytest.mark.parametrize("raises", [False, True])
-def test_partial_or_uncertain_submission_keeps_draft_and_blocks_retry(
-    site, monkeypatch, raises
-):
-    client, _ = site
-    client.get("/test-login/1")
-    draft_id = str(uuid4())
-    calls = []
-
-    async def submit(_form, _email):
-        calls.append(True)
-        if raises:
-            raise RuntimeError("connection interrupted after external write")
-        return SubmissionWorkflowResult("needs_review")
-
-    monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
-    response = client.post("/submit-all-requests", data=tracked_data(draft_id))
-    assert response.status_code == (500 if raises else 303)
-    assert (
-        client.get(f"/draft-submissions/{draft_id}").json()["status"] == "needs_review"
-    )
-    response = client.post("/submit-all-requests", data=tracked_data(draft_id))
-    assert response.headers["location"] == "/dashboard?error=submission_needs_review"
-    assert len(calls) == 1
-
-
-def test_stale_processing_record_is_not_retried(site, monkeypatch):
-    client, sessions = site
-    client.get("/test-login/1")
-    draft_id = str(uuid4())
-    submission_tracking.claim_submission("user1@example.com", draft_id, "1")
-    assert client.get(f"/draft-submissions/{draft_id}").json()["stale"] is False
+    assert len(activity) == 1
+    assert client.post(submit, **payload(key, "123")).status_code == 409
+    assert client.post(submit, **payload(key, content=b"%PDF-other")).status_code == 409
+    page = client.get(first.headers["location"])
+    assert ref in page.text and "Received" in page.text
+    url = f"/submissions/{ref}/report"
+    assert client.get(url).content.startswith(b"PK")
     with sessions() as db:
-        db.get(DraftSubmission, (1, draft_id)).updated_at = datetime.now(
-            UTC
-        ) - timedelta(minutes=16)
-        db.commit()
-    status = client.get(f"/draft-submissions/{draft_id}").json()
-    assert status["status"] == "processing"
-    assert status["stale"] is True
+        assert db.query(Reimbursement).one().profile["name"] == "User 1"
+    client.get("/test-login/2")
+    assert client.get(url).status_code == 404
+    assert client.get(first.headers["location"]).headers["location"] == "/dashboard"
+    assert (
+        client.post(submit, **payload(key, owner="2")).headers[
+            "x-reimbursement-reference"
+        ]
+        != ref
+    )
 
-    async def unexpected_submit(_form, _email):
-        pytest.fail("A processing draft must not start a second submission")
 
-    monkeypatch.setattr(dashboard, "process_submission_workflow", unexpected_submit)
-    response = client.post("/submit-all-requests", data=tracked_data(draft_id))
-    assert response.headers["location"] == "/dashboard?error=submission_processing"
+@pytest.mark.parametrize("key", ["", "wrong", None])
+def test_no_untracked_post(signed_in_client, key):
+    body = payload(key)
+    if key is None:
+        del body["data"]["draft_id"]
+    assert signed_in_client.post("/submit-all-requests", **body).status_code == 400
 
 
 def test_old_tab_cannot_submit_for_a_different_signed_in_user(site):
@@ -225,52 +144,40 @@ def test_old_tab_cannot_submit_for_a_different_signed_in_user(site):
         assert db.query(DraftSubmission).count() == 0
 
 
-def test_concurrent_claims_allow_only_one_submission(site):
-    _, _sessions = site
-    draft_id = str(uuid4())
-
-    def claim(_index):
-        return submission_tracking.claim_submission("user1@example.com", draft_id, "1")
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        claims = list(pool.map(claim, range(2)))
-    assert sum(result.claimed for result in claims) == 1
-    submission_tracking.finish_submission(1, draft_id, "rejected")
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        retries = list(pool.map(claim, range(2)))
-    assert sum(result.claimed for result in retries) == 1
-
-
-def test_full_size_batch_has_room_for_receipts_and_tracking_fields(site, monkeypatch):
-    client, _ = site
+def test_full_size_batch_has_room_for_receipts_and_tracking_fields(site):
+    client, sessions = site
     client.get("/test-login/1")
     data = tracked_data(str(uuid4()))
     files = {}
-    invoice_fields = (
-        "vendor_name",
-        "purchase_date",
-        "currency",
-        "subtotal_amount",
-        "discount_amount",
-        "hst_gst_amount",
-        "shipping_amount",
-        "us_subtotal",
-        "us_additional_fees",
-        "total_cad_amount",
-    )
     for number in range(1, MAX_FORMS + 1):
-        for name in invoice_fields:
-            data[f"{name}_{number}"] = "value"
+        for name, value in {
+            "vendor_name": "Vendor",
+            "purchase_date": "2024-01-01",
+            "currency": "USD",
+            "subtotal_amount": "0",
+            "discount_amount": "0",
+            "hst_gst_amount": "0",
+            "shipping_amount": "0",
+            "us_subtotal": "50",
+            "us_additional_fees": "0",
+            "total_cad_amount": "75",
+        }.items():
+            data[f"{name}_{number}"] = value
         for item in range(1, MAX_ITEMS_PER_FORM + 1):
-            for field in ("name", "usage", "quantity", "price", "total"):
-                data[f"item_{field}_{number}_{item}"] = "value"
+            for field, value in {
+                "name": "Part",
+                "usage": "Test",
+                "quantity": "1",
+                "price": "1",
+                "total": "1",
+            }.items():
+                data[f"item_{field}_{number}_{item}"] = value
         for name in ("invoice_file", "proof_of_payment"):
             files[f"{name}_{number}"] = ("file.pdf", b"%PDF-test", "application/pdf")
 
-    async def submit(form, _email):
-        assert len(form) == len(data) + len(files)
-        return SubmissionWorkflowResult("succeeded")
-
-    monkeypatch.setattr(dashboard, "process_submission_workflow", submit)
     response = client.post("/submit-all-requests", data=data, files=files)
     assert response.headers["location"] == f"/success?submission_id={data['draft_id']}"
+    with sessions() as db:
+        assert db.query(Receipt).count() == 25
+        assert db.query(ReceiptItem).count() == 1250
+        assert db.query(Document).count() == 54

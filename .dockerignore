@@ -70,3 +70,14 @@ img/
 node_modules/
 src/static/css/output.css
 .coverage
+
+.clerk/
+.private/
+.firebase/
+firebase.json
+hosting/
+*firebase-adminsdk*.json
+client_secret*.json
+drive-oauth*.json
+
+gmail-oauth*.json

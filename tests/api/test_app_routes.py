@@ -17,7 +17,7 @@ def test_sessions_directory_is_not_mounted() -> None:
     assert "/sessions" not in mounted_paths
 
 
-def test_production_session_uses_configured_secret_and_http_cookie(
+def test_production_requires_https_and_secure_cookie(
     monkeypatch,
 ) -> None:
     import src.main as main_module
@@ -37,7 +37,17 @@ def test_production_session_uses_configured_secret_and_http_cookie(
     )
 
     assert middleware.kwargs["secret_key"] == "stable-session-secret"
-    assert middleware.kwargs.get("https_only", False) is False
+    assert middleware.kwargs["https_only"] is True
+    assert TestClient(app).get("/login").status_code == 400
+    cookie = (
+        TestClient(app, base_url="https://club.example.org")
+        .get("/login")
+        .headers["set-cookie"]
+        .lower()
+    )
+    assert (
+        "__host-purchase-v4=" in cookie and "httponly" in cookie and "secure" in cookie
+    )
     assert middleware.kwargs["same_site"] == "lax"
 
 
@@ -53,7 +63,7 @@ def test_versioned_assets_serve_entry_script_and_relative_imports() -> None:
         module_url = urljoin(entry_url, "./dashboard/autosave.js")
         module = client.get(module_url)
         assert module.status_code == 200
-        nested_url = urljoin(module_url, "./draft-storage.js")
+        nested_url = urljoin(module_url, "./api.js")
         assert nested_url.startswith(f"{STATIC_ASSET_PREFIX}/")
         assert client.get(nested_url).status_code == 200
 

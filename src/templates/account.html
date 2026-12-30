@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% set account = login_email != "" %}
+{% block title %}{{ "Account settings" if account else "Sign in" }} | Purchase requests{% endblock %}
+{% block body_class %}app-page auth-page{% endblock %}
+{% block body %}
+<main class="auth-shell">
+    <section class="auth-card app-card" data-project="{{ project }}" data-key="{{ api_key }}" data-emulator="{{ emulator }}">
+        <form id="authentication" method="post" action="/login">
+            <header>
+                <p class="eyebrow">McMaster Solar Car</p>
+                <h1>{{ "Account settings" if account else "Purchase requests" }}</h1>
+            </header>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="field">
+                <label for="email" class="field-label">Sign-in email</label>
+                <input class="field-control" id="email" type="email" autocomplete="username" value="{{ login_email }}" required {% if account %}readonly{% endif %}>
+            </div>
+            <div class="field">
+                <label for="password" class="field-label">{{ "Current password" if account else "Password" }}</label>
+                <input class="field-control" id="password" type="password" autocomplete="current-password" required>
+            </div>
+            {% if account %}
+            <div class="field">
+                <label for="replacement" class="field-label">New password</label>
+                <input class="field-control" id="replacement" type="password" autocomplete="new-password" minlength="8" required>
+            </div>
+            {% endif %}
+            <button type="submit" class="button button--primary" disabled>{{ "Change password" if account else "Sign in" }}</button>
+            <button type="button" id="reset" class="auth-link" {% if club_email %}data-club-email{% endif %} disabled>{{ "Email a reset link" if account else "Set or reset password" }}</button>
+        </form>
+        <p role="status" id="auth-status" aria-live="polite"></p>
+        <div id="reset-confirmation" hidden>
+            <svg aria-hidden="true" width="64" height="56" viewBox="0 0 64 56" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M32 3v5M16 9l4 4M48 9l-4 4M23 22a9 9 0 0 1 18 0"/>
+                <rect x="8" y="22" width="48" height="31" rx="4"/>
+                <path d="m10 24 19 14q3 2 6 0l19-14"/>
+            </svg>
+            <h1 tabindex="-1" aria-describedby="reset-instructions">Check your email</h1>
+            <div id="reset-instructions">
+                <p>If you have an account, we’ll send a reset link to <strong id="reset-email"></strong></p>
+                <p>It may take a few minutes to arrive. If you don’t see it, check your junk folder and <a href="https://security.microsoft.com/quarantine" target="_blank" rel="noreferrer">McMaster quarantine</a>.</p>
+            </div>
+            <button type="button" class="button button--primary">{{ "Back to account settings" if account else "Back to sign in" }}</button>
+        </div>
+        {% if account %}<a class="auth-link" href="/home">Back to home</a>{% endif %}
+        <a class="auth-link" href="https://solar-car-purchase-requests.web.app/privacy" rel="noreferrer">Privacy policy</a>
+        <noscript>Enable JavaScript to sign in.</noscript>
+    </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ static_asset_prefix }}/js/login.js"></script>
+{% endblock %}

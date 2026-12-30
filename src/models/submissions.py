@@ -11,6 +11,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
+from src.core.business_time import business_time
+
 
 def _blank_to_zero(value: object) -> object:
     if value is None:
@@ -76,7 +78,7 @@ class Invoice(BaseModel):
     @field_validator("purchase_date")
     @classmethod
     def purchase_date_cannot_be_in_future(cls, value: date) -> date:
-        if value > date.today():
+        if value > business_time().date():
             raise ValueError("Purchase date cannot be in the future")
         return value
 

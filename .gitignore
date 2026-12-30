@@ -58,3 +58,14 @@ scripts/
 # Node / frontend stuff
 node_modules/
 src/static/css/output.css
+
+# Local operator files
+.clerk/
+.env*.local
+.private/
+.firebase/
+*firebase-adminsdk*.json
+client_secret*.json
+drive-oauth*.json
+
+gmail-oauth*.json

@@ -61,7 +61,9 @@ lefthook install
 
 ### 3. Environment Variables
 
-Contact Raj for the required environment variables before running the application. 
+Copy `.env.example` to `.env`. For local work, use a disposable PostgreSQL database
+and the Firebase Auth emulator. Keep the emulator on loopback. Its tokens are unsigned.
+Set `PUBLIC_ORIGIN` to the browser origin, including the port.
 
 Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, filter by
 `account_email:"member@example.com"` to see when that account logged in or successfully submitted a purchase request.
@@ -70,11 +72,71 @@ Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, fi
 
 **Important**: Run the application only with Docker. Do not run it with `uvicorn` directly.
 
+With local settings, start the web app and emulator without the delivery worker.
+
 ```bash
-docker compose --env-file .env up --build
+docker compose --env-file .env -f docker-compose.yml -f tests/ops/firebase.yml build app firebase
+docker compose --env-file .env run --rm --no-deps app alembic upgrade head
+docker compose --env-file .env -f docker-compose.yml -f tests/ops/firebase.yml up -d firebase app
 ```
 
-The application will be available at `http://localhost:8000` (or the port specified in your configuration).
+For production, enable Firebase email/password, disable end-user account creation and
+deletion, and enable email enumeration protection. Use the matching web API key and
+set `GOOGLE_SETTINGS__*` from one service account in the Firebase project. Clear
+both emulator variables. Serve the site over HTTPS and trust only your reverse proxy.
+
+Grant Firebase Authentication Admin, enable Sheets and Drive, and give the service
+account edit access to the Finance spreadsheet. For a Shared Drive, grant access
+to the destination folder too and leave both Drive overrides empty.
+
+Firebase Hosting serves only the public homepage and privacy policy in `hosting/`.
+Keep the Google verification HTML file there. To update those pages, run
+`firebase deploy --only hosting:solar-car-purchase-requests --project solar-car-purchase-requests`.
+If the server address changes, update the sign-in link in `hosting/index.html`.
+
+For My Drive, use a Desktop OAuth 2.0 client with the consent screen in production.
+Run this once on a trusted computer using the club's Google account.
+
+```bash
+uv run python -m ops.authorize_google --service drive --client /private/client.json --project PROJECT_ID \
+    --email CLUB_EMAIL --output /private/drive-oauth.json
+```
+
+Keep both files outside Git. Set `DRIVE_OAUTH_JSON` to the single-quoted, one-line
+output in the worker environment. Clear `DRIVE_SERVICE_ACCOUNT_JSON` (old uploader).
+Use an app-created folder owned by the club for `GOOGLE_DRIVE_FOLDER_ID`. The
+`drive.file` permission can hide earlier uploads. Drain pending work before switching
+folders. For revoked access, repeat consent with a fresh output path, replace the
+grant, recreate the worker and reconcile unresolved writes before resuming delivery.
+
+To send password links from the club Gmail account, enable the Gmail API and
+run a separate consent flow on the club account using the same desktop client.
+
+```bash
+uv run python -m ops.authorize_google --service gmail --client /private/client.json \
+    --project PROJECT_ID --email CLUB_EMAIL --output /private/gmail-oauth.json
+```
+
+Set `GMAIL_OAUTH_JSON` to the single-quoted, one-line output in the production
+app environment. The grant allows sending and verifies the sender's address.
+Keep mailbox access limited to trusted administrators. Sent mail contains
+working reset links until used or expired. Firebase still generates and
+redeems the links. The app limits requests per address and IP in memory.
+It sends in the background and logs Gmail acceptance or the failure stage.
+An interrupted send needs a new request. Clear the setting and recreate the
+app to switch back to Firebase delivery. Local tests use the emulator.
+
+For the first import, pause writes and back up Neon. Before upgrading, run
+`uv run python -m ops.import_members --export`. Check every proposed `login_email`
+in `.private/members.json` against club records. Use `--apply PROJECT_ID` with the
+reviewed roster and production settings to provision accounts without sending mail.
+Repeat to resume. Both commands accept `--roster PATH`. Use a direct Neon connection.
+The migration removes old credentials. Only a verified Firebase identity with a
+matching administrator grant can claim the original member ID.
+
+Use `docker compose exec app python -m src.accounts invite-new EMAIL` for new members
+or `disable ID` and `enable ID` for linked accounts. Members use **Set or reset
+password** on their first visit. Signing out ends all site sessions for the member.
 
 ## Making Changes
 
@@ -106,13 +168,17 @@ The unit and API tests use SQLite and mock Google services. You can run them wit
 uv run pytest tests/unit tests/api
 ```
 
-The browser tests use an installed copy of Chrome. CSS is served directly from `src/static/css` and needs no build step.
+The browser and operations tests use Chrome, Docker Compose, disposable PostgreSQL and synthetic data.
 
 ```bash
-uv run --with playwright==1.65.3 pytest tests/browser
+uv run --frozen --with playwright==1.65.3 python -m pytest tests/browser
+bash tests/ops/smoke.sh     # Migrations, concurrency and file persistence
+bash tests/ops/delivery.sh  # Worker crash and recovery with fake Google services
 ```
 
-Run `uv run pytest tests/integration` with Google settings exported in the shell to check the test destinations. Set `RUN_LIVE_PIPELINE_TEST=1` only when you intend to upload a test batch to Drive and append a test row to Sheets.
+CI writes to Google only when a manual run selects `run_live_pipeline_test`.
+Configure separate `GOOGLE_TEST_SHEET_ID` (tab `Test Responses`), `GOOGLE_TEST_DRIVE_FOLDER_ID`
+and service account secrets. Keep `RUN_LIVE_PIPELINE_TEST` off for offline tests.
 
 ### 4. Commit Your Changes
 
@@ -178,11 +244,21 @@ The project uses Lefthook for git hooks. These run automatically on commit:
 
 ## Deployment
 
-### Production Environment
+Run **Build and Deploy to Production** manually from `main`. Use `prepare_only`
+to pull the exact image and validate Compose while the site stays online.
+A full release briefly stops the app and worker to fit the droplet's memory
+limit. It checks credentials locally, runs Alembic once and waits for both
+services to become healthy. Back up Neon before schema changes.
 
-- **Platform**: Digital Ocean
-- **Deployment**: Automatic via GitHub Actions
-- **Database**: Neon PostgreSQL
+The droplet keeps `.env`, `runtime.yml` and `tls.yml` in
+`/home/raj/purchase-firebase`. Run `./dc ps` there to check the site.
+To undo the most recent deployment, run `bash RELEASE/ops/release.sh rollback`
+from that directory using the release path in the Actions log. The previous
+image must still be present and match the database revision. If the revision
+changed, use a compatible build or restore the corresponding backup.
+
+When moving servers, update the Actions host, SSH credentials and the verified
+public host key in `ops/production_known_hosts`.
 
 ## Opening GitHub Issues
 

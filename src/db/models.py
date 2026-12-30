@@ -1,0 +1,232 @@
+"""Database metadata. Importing models does not load application settings."""
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    LargeBinary,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+PNG_HEADER = b"\x89PNG\r\n\x1a\n"
+PDF_HEADER = b"%PDF-"
+
+
+def normalize_postgres_url(url: str) -> str:
+    if url.startswith(("postgres://", "postgresql://", "postgresql+psycopg2://")):
+        return "postgresql+psycopg://" + url.split("://", 1)[1]
+    return url
+
+
+class Base(DeclarativeBase):
+    """Base class for all database models."""
+
+    pass
+
+
+class User(Base):
+    """User model for storing user profiles."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Finance contact and e-transfer fields never identify an account.
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    personal_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    address: Mapped[str] = mapped_column(Text, nullable=False)
+    team: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Retained from the original member directory. Roles do not grant access.
+    role: Mapped[str] = mapped_column(Text, server_default="member")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    firebase_uid: Mapped[str | None] = mapped_column(String(255), unique=True)
+    login_email: Mapped[str | None] = mapped_column(String(255))
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
+    session_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    signature_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=True)
+    void_cheque: Mapped[bytes] = mapped_column(LargeBinary, nullable=True)
+
+    @property
+    def has_valid_signature(self) -> bool:
+        return bool(self.signature_data) and self.signature_data.startswith(PNG_HEADER)
+
+    @property
+    def has_valid_void_cheque(self) -> bool:
+        return bool(self.void_cheque) and self.void_cheque.startswith(PDF_HEADER)
+
+    def __repr__(self) -> str:
+        return f"<User(id={self.id}, name='{self.name}', email='{self.email}')>"
+
+
+class DraftSubmission(Base):
+    """Submission receipts, without locally saved draft contents or attachments."""
+
+    __tablename__ = "draft_submissions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('processing', 'succeeded', 'rejected', 'needs_review')",
+            name="draft_submission_status",
+        ),
+    )
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    draft_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class Reimbursement(Base):
+    """The receipt is also the queue entry. A single commit publishes both."""
+
+    __tablename__ = "reimbursements"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_owner_submission"),
+        CheckConstraint(
+            "status IN ('received','delivering','delivered','needs_review')",
+            name="delivery_status",
+        ),
+        Index("pending_reimbursements", "status", "available_at"),
+    )
+
+    reference: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    idempotency_key: Mapped[str] = mapped_column(String(36))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    profile: Mapped[dict[str, str]] = mapped_column(JSON)
+    total_cad: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    drive_parent: Mapped[str]
+    sheet_id: Mapped[str]
+    sheet_tab: Mapped[str]
+
+    status: Mapped[str] = mapped_column(default="received")
+    attempts: Mapped[int] = mapped_column(default=0)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    lease: Mapped[str | None]
+    last_error: Mapped[str | None]
+
+
+class Receipt(Base):
+    __tablename__ = "invoices"
+
+    reference: Mapped[str] = mapped_column(
+        ForeignKey("reimbursements.reference"), primary_key=True
+    )
+    number: Mapped[int] = mapped_column(primary_key=True)
+    form_number: Mapped[int]
+    vendor_name: Mapped[str]
+    purchase_date: Mapped[date]
+    is_usd: Mapped[bool]
+    discount_amount: Mapped[Decimal] = mapped_column(Numeric(16, 8))
+    hst_gst_amount: Mapped[Decimal] = mapped_column(Numeric(16, 8))
+    shipping_amount: Mapped[Decimal] = mapped_column(Numeric(16, 8))
+    us_additional_fees: Mapped[Decimal] = mapped_column(Numeric(16, 8))
+    paid_cad: Mapped[Decimal] = mapped_column(Numeric(16, 8))
+    total_cad: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+
+
+class ReceiptItem(Base):
+    __tablename__ = "invoice_items"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["reference", "number"], ["invoices.reference", "invoices.number"]
+        ),
+    )
+
+    reference: Mapped[str] = mapped_column(String(36), primary_key=True)
+    number: Mapped[int] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    usage: Mapped[str]
+    quantity: Mapped[Decimal] = mapped_column(Numeric())
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(16, 8))
+
+
+class Document(Base):
+    __tablename__ = "documents"
+
+    reference: Mapped[str] = mapped_column(
+        ForeignKey("reimbursements.reference"), primary_key=True
+    )
+    filename: Mapped[str] = mapped_column(primary_key=True)
+    kind: Mapped[str]
+    number: Mapped[int | None]
+    sha256: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int]
+
+
+class DeliveryStep(Base):
+    """An intent with no external ID must be reconciled before proceeding."""
+
+    __tablename__ = "delivery_steps"
+
+    reference: Mapped[str] = mapped_column(
+        ForeignKey("reimbursements.reference"), primary_key=True
+    )
+    name: Mapped[str] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    external_id: Mapped[str | None]
+    # Only one reimbursement can be authorized to create a shared month folder.
+    month_key: Mapped[str | None] = mapped_column(unique=True)
+
+
+class DeliveryAudit(Base):
+    __tablename__ = "delivery_audit"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reference: Mapped[str] = mapped_column(ForeignKey("reimbursements.reference"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    actor: Mapped[str]
+    action: Mapped[str]
+    detail: Mapped[str]
+
+
+class ClaimDraft(Base):
+    """The bounded editor document is one revision, including file pointers."""
+
+    __tablename__ = "claim_drafts"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('active','submitted','discarded')", name="claim_draft_state"
+        ),
+        Index(
+            "one_active_draft_per_member",
+            "user_id",
+            unique=True,
+            postgresql_where=text("state = 'active'"),
+            sqlite_where=text("state = 'active'"),
+        ),
+    )
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    revision: Mapped[int] = mapped_column()
+    state: Mapped[str]
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    invoices: Mapped[list[dict]] = mapped_column(JSON)
+    attachments: Mapped[list[dict]] = mapped_column(JSON)
+    review_hash: Mapped[str | None] = mapped_column(String(64))
+    __mapper_args__ = {"version_id_col": revision, "version_id_generator": False}

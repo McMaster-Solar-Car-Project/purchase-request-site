@@ -1,0 +1,17 @@
+services:
+  fake:
+    image: ${APP_IMAGE}
+    command: ["python", "-m", "crash.fake", "server"]
+    volumes:
+      - ./crash:/app/crash:ro
+  worker:
+    command: ["python", "-m", "crash.fake", "worker"]
+    restart: "no"
+    volumes:
+      - ./crash:/app/crash:ro
+  app:
+    volumes:
+      - ./crash:/app/crash:ro
+networks:
+  default:
+    internal: true

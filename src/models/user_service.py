@@ -3,11 +3,10 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
-from pydantic import EmailStr
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from src.db.schema import PDF_HEADER, PNG_HEADER, User
+from src.db.models import PDF_HEADER, PNG_HEADER, User
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +27,7 @@ class ProfileSummary(NamedTuple):
     has_valid_void_cheque: bool
 
 
-def get_profile_summary(db: Session, email: str) -> ProfileSummary | None:
+def get_profile_summary(db: Session, user_id: int) -> ProfileSummary | None:
     """Check the stored file headers without transferring the documents."""
     query = select(
         User.id,
@@ -43,18 +42,13 @@ def get_profile_summary(db: Session, email: str) -> ProfileSummary | None:
         func.substr(User.void_cheque, 1, len(PDF_HEADER)).is_not_distinct_from(
             PDF_HEADER
         ),
-    ).where(User.email == email)
+    ).where(User.id == user_id)
     row = db.execute(query).one_or_none()
     return ProfileSummary(*row) if row is not None else None
 
 
-def get_user_id_by_email(db: Session, email: str) -> int | None:
-    return db.scalar(select(User.id).where(User.email == email))
-
-
-def get_user_by_email(db: Session, email: EmailStr) -> User | None:
-    """Get user by McMaster email"""
-    return db.query(User).filter(User.email == email).first()
+def get_user_by_id(db: Session, user_id: int) -> User | None:
+    return db.get(User, user_id)
 
 
 def get_user_signature_as_data_url(user: User) -> str | None:

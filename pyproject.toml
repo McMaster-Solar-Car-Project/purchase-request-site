@@ -6,7 +6,6 @@ readme = "README.md"
 requires-python = "==3.13.*"
 dependencies = [
     "fastapi[standard]>=0.119.0",
-    "google-api-python-client>=2.184.0",
     "itsdangerous>=2.2.0",
     "openpyxl>=3.1.5",
     "pillow>=12.0.0",
@@ -16,13 +15,26 @@ dependencies = [
     "slowapi>=0.1.9",
     "sentry-sdk>=3.0.2",
     "pydantic-settings>=2.13.1",
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
+    "email-validator>=2.4.0",
+    "requests>=2.34.2",
+    "google-auth>=2.63.3",
+    "google-api-python-client>=2.184.0",
+    "httplib2>=0.32.1",
+    "google-auth-httplib2>=0.4.4",
+    "httpx>=0.28.1,<1",
+    "firebase-admin>=7,<8",
+    "limits>=5.8.0,<6",
 ]
 
 [dependency-groups]
 dev = [
     "complexipy>=8.0.0",
+    "google-auth-oauthlib>=1.6.0",
     "httpx2>=2.18.1,<2.19.0",
     "pytest>=8.3.0",
+    "pyyaml>=6.0.4",
     "ruff>=0.15.18",
     "ty>=0.0.29",
     "vulture>=2.16",

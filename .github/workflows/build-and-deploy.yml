@@ -1,18 +1,21 @@
 name: Build and Deploy to Production
 on:
   workflow_dispatch:
+    inputs:
+      prepare_only:
+        description: Pull and stage the release without changing the running site
+        type: boolean
+        default: false
 run-name: Deploy ${{ github.sha }} to production
-env:
-  DEBUG: ${{ vars.DEBUG }}
-  ENVIRONMENT: ${{ vars.ENVIRONMENT }}
-  GOOGLE_SHEET_ID: ${{ vars.GOOGLE_SHEET_ID }}
-  GOOGLE_SHEET_TAB_NAME: ${{ vars.GOOGLE_SHEET_TAB_NAME }}
-  HOST: ${{ vars.HOST }}
-  PARENT_FOLDER_ID: ${{ vars.PARENT_FOLDER_ID }}
-  PORT: ${{ vars.PORT }}
-  RUN_LIVE_PIPELINE_TEST: ${{ vars.RUN_LIVE_PIPELINE_TEST }}
+concurrency:
+  group: purchase-request-production
+  cancel-in-progress: false
+permissions:
+  contents: read
 jobs:
   build:
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     runs-on: ubuntu-latest
     steps:
       - name: Validate deploy branch
@@ -49,62 +52,45 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/purchase-request-site:main-${{ github.sha }}
             ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-      - name: Output image info
-        run: |
-          echo "Single deployment tag: ${{ secrets.DOCKERHUB_USERNAME }}/purchase-request-site:main-${{ github.sha }}"
-          echo "All image tags: ${{ steps.meta.outputs.tags }}"
-          echo "Image digest: ${{ steps.build.outputs.digest }}"
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    timeout-minutes: 25
     steps:
-      - name: Deploy to server
-        uses: appleboy/ssh-action@v1.0.3
+      - uses: actions/checkout@v6
         with:
-          host: ${{ vars.HOST }}
-          username: ${{ secrets.USERNAME }}
-          key: ${{ secrets.SSH_KEY }}
-          command_timeout: 20m
-          debug: true
-          script: |
-            cd /home/raj/purchase-request-site
-            echo "Starting deployment for commit: ${{ github.sha }}"
-            IMAGE_TAG="${{ secrets.DOCKERHUB_USERNAME }}/purchase-request-site:main-${{ github.sha }}"
-            echo "Deploying image: $IMAGE_TAG"
-
-            # Update git repository safely
-            git fetch origin main
-            git checkout main
-            git pull --ff-only origin main
-
-            # Login to Docker Hub on server
-            echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
-
-            # Stop existing container if running
-            docker compose down || true
-
-            # Pull the exact image built for this commit
-            echo "Pulling deployment image from Docker Hub..."
-            docker pull "$IMAGE_TAG"
-
-            # Start the application with this exact immutable image tag
-            echo "Starting application with deployment image..."
-            export APP_IMAGE="$IMAGE_TAG"
-            docker compose --env-file .env up -d --no-build --pull never
-            sleep 10
-
-            # Check if container is running
-            if docker compose ps | grep -q "Up"; then
-              echo "Application started successfully"
-              docker compose logs --tail=20
-            else
-              echo "Error: Application failed to start"
-              docker compose logs
-              exit 1
-            fi
-
-            # Conservative cleanup: remove dangling images only
-            echo "Cleaning up dangling Docker images..."
-            docker image prune -f
-
-            echo "Deployment completed successfully"
+          persist-credentials: false
+      - name: Stage the exact revision and deploy
+        env:
+          HOST: ${{ vars.HOST }}
+          SSH_USER: ${{ secrets.USERNAME }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          MODE: ${{ inputs.prepare_only && 'prepare' || 'deploy' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$REGISTRY_USER" =~ ^[a-z0-9_.-]+$ ]]
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key"
+          remote=(ssh -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile=ops/production_known_hosts -o HostKeyAlias=purchase-production
+            "$SSH_USER@$HOST")
+          root=/home/raj/purchase-firebase
+          release="releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf '%s/purchase-request-site@%s\n' "$REGISTRY_USER" "$DIGEST" > image
+          tar -cf - image docker-compose.yml ops/release.sh ops/session_files.py |
+            "${remote[@]}" "set -eu; umask 077; cd $root; mkdir -p releases; mkdir $release; tar -xf - -C $release"
+          printf '%s' "$REGISTRY_TOKEN" | "${remote[@]}" "
+            set -eu
+            umask 077
+            cd $root
+            export DOCKER_CONFIG=\$(mktemp -d)
+            trap 'rm -rf \"\$DOCKER_CONFIG\"' EXIT
+            docker login -u '$REGISTRY_USER' --password-stdin
+            bash $release/ops/release.sh $MODE"

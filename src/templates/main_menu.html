@@ -8,12 +8,15 @@
             <p class="eyebrow">Purchase Request</p>
             <h1>Purchase Request Home</h1>
             <div class="main-menu-user">
-                <span>{{ user.name }}</span>
-                <span class="requester-email">{{ user.email }}</span>
+                {% if user.name %}<span>{{ user.name }}</span>{% endif %}
+                <span class="requester-email">{{ user.email or login_email }}</span>
             </div>
         </div>
 
-        <a href="/logout" class="button button--danger main-menu-logout">Logout</a>
+        <div class="action-bar">
+            <a class="button button--secondary" href="/account">Account settings</a>
+            {% include "_logout.html" %}
+        </div>
     </header>
 
     {% if profile_updated and profile_is_complete %}{{ notice("Your profile has been updated successfully.", "success") }}{% endif %}
@@ -25,6 +28,12 @@
             <span class="main-menu-action__label">Requests</span>
             <span class="main-menu-action__title">Dashboard</span>
             <span class="main-menu-action__copy">Create and submit purchase requests.</span>
+        </a>
+
+        <a href="/submissions" class="app-card main-menu-action">
+            <span class="main-menu-action__label">Records</span>
+            <span class="main-menu-action__title">Claim history</span>
+            <span class="main-menu-action__copy">Check delivery and download your reports.</span>
         </a>
 
         <a href="/edit-profile" class="app-card main-menu-action main-menu-action--profile">
