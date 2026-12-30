@@ -7,15 +7,15 @@ import sys
 import time
 from email import policy
 from email.parser import BytesParser
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event
-from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
 from google.auth.credentials import AnonymousCredentials
 
-from src.services.finance import Finance
+from src.services.finance import Finance, GoogleHttp, WriteConnection
 
 FAKE = "http://fake:8181"
 state: dict = {
@@ -78,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
         data = self.rfile.read(int(self.headers["Content-Length"]))
         if path.path.endswith(":append"):
             assert unquote(path.path).endswith("/values/'Test Responses'!A:H:append")
-            assert parse_qs(path.query) == {"valueInputOption": ["RAW"]}
+            assert parse_qs(path.query)["valueInputOption"] == ["RAW"]
             (row,) = json.loads(data)["values"]
             assert len(row) == 8
             # The service commits the row, Finance fills I and the socket closes
@@ -105,19 +105,21 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(entry)
 
 
-class LocalFinance(Finance):
-    def __init__(self):
-        with patch(
-            "src.services.finance.Credentials.from_service_account_info",
-            return_value=AnonymousCredentials(),
-        ):
-            super().__init__()
+class LocalConnection(WriteConnection):
+    # Same replay guard, plain HTTP inside the isolated Compose network.
+    connect = HTTPConnection.connect
 
-    def _request(self, method, url, **kwargs):
+
+class LocalHttp(GoogleHttp):
+    write_connection = LocalConnection
+
+    def request(self, uri, method="GET", *args, **kwargs):
+        path = urlsplit(uri)
+        local = path._replace(scheme="http", netloc="fake:8181").geturl()
         try:
-            return super()._request(method, FAKE + urlsplit(url).path, **kwargs)
-        except requests.ConnectionError:
-            if method == "POST" and url.endswith(":append"):
+            return super().request(local, method, *args, **kwargs)
+        except ConnectionError:
+            if method == "POST" and path.path.endswith(":append"):
                 requests.post(FAKE + "/dropped", timeout=3).raise_for_status()
                 Event().wait(120)  # Test harness sends SIGKILL in this window.
             raise
@@ -130,8 +132,8 @@ if __name__ == "__main__":
     elif mode == "worker":
         from src.worker import run
 
-        run(LocalFinance())
+        run(Finance(LocalHttp(AnonymousCredentials())))
     elif mode == "admin":
         from src.delivery_admin import main
 
-        main(LocalFinance())
+        main(Finance(LocalHttp(AnonymousCredentials())))

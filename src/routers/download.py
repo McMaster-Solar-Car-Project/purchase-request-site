@@ -13,31 +13,22 @@ from src.db.models import Document, Reimbursement
 from src.db.schema import get_db
 from src.models.drafts import money
 from src.routers.utils import Principal, current_member, templates
-from src.services.submission_tracking import (
-    accepted_batch,
-    purchase_report,
-    verified_report,
-)
+from src.services.submission_tracking import purchase_report, verified_report
 
 router = APIRouter(tags=["download"])
 
 
-@router.get("/download-excel")
-def download_excel(
-    submission_id: UUID | None = None,
+@router.get("/submissions/{reference}/report")
+def report_by_reference(
+    reference: UUID,
     account: Principal = Depends(current_member),
     db: Session = Depends(get_db),
 ):
-    """Existing confirmation links use the original draft UUID."""
-    batch = (
-        accepted_batch(db, account.id, str(submission_id)) if submission_id else None
+    batch = db.scalar(
+        select(Reimbursement).filter_by(user_id=account.id, reference=str(reference))
     )
     if not batch:
         raise HTTPException(404, "Report not found")
-    return serve(db, batch)
-
-
-def serve(db: Session, batch: Reimbursement) -> Response:
     report = purchase_report(db, batch.reference)
     if not report and batch.status in ("received", "delivering"):
         return Response(
@@ -63,20 +54,6 @@ def serve(db: Session, batch: Reimbursement) -> Response:
             "X-Content-Type-Options": "nosniff",
         },
     )
-
-
-@router.get("/submissions/{reference}/report")
-def report_by_reference(
-    reference: UUID,
-    account: Principal = Depends(current_member),
-    db: Session = Depends(get_db),
-):
-    batch = db.scalar(
-        select(Reimbursement).filter_by(user_id=account.id, reference=str(reference))
-    )
-    if not batch:
-        raise HTTPException(404, "Report not found")
-    return serve(db, batch)
 
 
 @router.get("/submissions")

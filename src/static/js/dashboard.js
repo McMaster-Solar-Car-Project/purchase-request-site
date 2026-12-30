@@ -1,20 +1,16 @@
 import { DashboardAutosave } from "./dashboard/autosave.js";
 import { request, digest, canUpload } from "./dashboard/api.js";
 import { currency, errors, review } from "./dashboard/forms.js";
-import { legacyImport } from "./dashboard/import.js";
-import { newDraftId } from "./dashboard/draft-storage.js";
 
 const $ = id => document.getElementById(id);
 const editor = new DashboardAutosave();
 const list = $("purchases");
 let token;
-const row = () => ({ id: newDraftId() });
+const row = () => ({ id: crypto.randomUUID() });
 const cardFor = id => list.querySelector(`details[data-id="${id}"]`);
-const imports = legacyImport(editor);
 
 editor.run(async () => {
     editor.show(await request());
-    await imports();
 });
 
 function change(path, method, body, open, focus) {
@@ -22,17 +18,16 @@ function change(path, method, body, open, focus) {
         const {id, revision} = editor.state;
         const state = await request(id ? `/${id}${path}` : "", method, body, revision);
         editor.show(state, open);
-        if (state.id !== id) await imports();
         return open ? cardFor(open)?.querySelector(focus || "summary") : $("add");
     });
 }
 
 $("add").onclick = () => {
-    const purchase = { id: newDraftId(), items: [row()] };
-    change("/invoices", "POST", editor.state.id ? purchase : { id: newDraftId(), invoices: [purchase] }, purchase.id, '[data-field="vendor_name"]');
+    const purchase = { id: crypto.randomUUID(), items: [row()] };
+    change("/invoices", "POST", editor.state.id ? purchase : { id: crypto.randomUUID(), invoices: [purchase] }, purchase.id, '[data-field="vendor_name"]');
 };
 $("discard").onclick = () => {
-    if (confirm("Discard this entire saved draft on all devices? Submitted claims will stay in your history.")) change("", "DELETE");
+    if (confirm("Discard this entire saved draft? Submitted claims will stay in your history.")) change("", "DELETE");
 };
 
 list.addEventListener("focusout", event => {

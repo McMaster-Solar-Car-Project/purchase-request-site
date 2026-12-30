@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_components.html" import notice, profile_warning %}
+{% from "_components.html" import profile_warning %}
 {% from "_invoice_form.html" import purchase, line_item %}
 {% block title %}Current draft · Reimbursements{% endblock %}
 {% block body %}
@@ -12,7 +12,6 @@
             {% include "_logout.html" %}
         </nav>
     </header>
-    {{ notice(error_message, "error") }}
     {% if not profile_is_complete %}
     {{ profile_warning() }}
     <h2>Complete your profile first</h2>
@@ -29,15 +28,8 @@
                 <a id="sign-in" class="button button--secondary" href="/login" target="_blank" rel="noopener" hidden>Open sign-in in a new tab</a>
                 <button id="retry" class="button button--secondary">Retry</button>
                 <button id="latest" class="button button--secondary" hidden>Use saved version</button>
-                <button id="apply-edits" class="button button--primary" hidden>Apply my edits</button>
             </div>
-            <div id="differences"></div>
         </div>
-        <section id="legacy" class="claim-alert" hidden>
-            <h2>Draft on this device</h2>
-            <p id="legacy-info" role="status"></p>
-            <button id="import" class="button button--secondary" hidden>Import from this device</button>
-        </section>
         <div id="editor" class="claim-layout" inert>
             <section class="claim-ledger" aria-label="Purchases">
                 <div class="claim-tools ledger-heading">
@@ -53,7 +45,7 @@
                         <path d="M23 23h26M23 32h15m6 0h5M23 41h15m6 0h5M23 51h26" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
                     </svg>
                     <h3>Start with a receipt</h3>
-                    <p>Upload a photo or PDF now. Finish the details on any device when you sign back in.</p>
+                    <p>Upload a photo or PDF now. Your draft saves as you go.</p>
                 </div>
                 <div id="purchases"></div>
                 <div class="claim-tools ledger-footer" hidden>

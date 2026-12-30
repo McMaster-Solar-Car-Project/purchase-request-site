@@ -20,6 +20,9 @@ dependencies = [
     "email-validator>=2.4.0",
     "requests>=2.34.2",
     "google-auth>=2.63.3",
+    "google-api-python-client>=2.184.0",
+    "httplib2>=0.32.1",
+    "google-auth-httplib2>=0.4.4",
 ]
 
 [dependency-groups]

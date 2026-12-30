@@ -246,6 +246,5 @@ class ClaimDraft(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     invoices: Mapped[list[dict]] = mapped_column(JSON)
     attachments: Mapped[list[dict]] = mapped_column(JSON)
-    import_hash: Mapped[str | None] = mapped_column(String(64))
     review_hash: Mapped[str | None] = mapped_column(String(64))
     __mapper_args__ = {"version_id_col": revision, "version_id_generator": False}

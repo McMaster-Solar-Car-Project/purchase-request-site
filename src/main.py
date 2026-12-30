@@ -74,7 +74,7 @@ def auth_redirect_handler(request: Request, exc: Exception):
     """Redirect unauthenticated requests to the login page (or other target)."""
     if not isinstance(exc, AuthRedirect):
         raise exc
-    if request.url.path.startswith(("/draft-submissions/", "/api/drafts")):
+    if request.url.path.startswith("/api/drafts"):
         return JSONResponse(
             {"error": "login_required"},
             status_code=401,

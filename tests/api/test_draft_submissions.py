@@ -44,32 +44,6 @@ def test_dashboard_requires_valid_stored_document_headers(site, column, value):
     assert 'id="draft-fields"' not in page.text
 
 
-def test_status_requires_login_and_does_not_expose_other_accounts(site):
-    client, sessions = site
-    draft_id = str(uuid4())
-    assert client.get(f"/draft-submissions/{draft_id}").status_code == 401
-    client.get("/test-login/1")
-    legacy(sessions, draft_id, "succeeded")
-    response = client.get(f"/draft-submissions/{draft_id}")
-    assert response.json()["status"] == "succeeded"
-    assert response.headers["cache-control"] == "no-store"
-    client.get("/test-login/2")
-    assert client.get(f"/draft-submissions/{draft_id}").json() == {
-        "user_id": 2,
-        "status": "not_submitted",
-        "stale": False,
-    }
-    assert (
-        client.get(f"/success?submission_id={draft_id}").headers["location"]
-        == "/dashboard"
-    )
-    with sessions() as db:
-        db.get(User, 1).email = "renamed@example.com"
-        db.commit()
-    client.get("/test-login/1")
-    assert client.get(f"/draft-submissions/{draft_id}").json()["status"] == "succeeded"
-
-
 def payload(key, price="100", content=b"%PDF-test", owner="1"):
     return {
         "data": {
@@ -96,24 +70,14 @@ def legacy(sessions, key, status, age=0):
         )
 
 
-@pytest.mark.parametrize(
-    ("status", "redirect"),
-    [
-        ("succeeded", "/success?submission_id="),
-        ("processing", "/dashboard?error=submission_processing"),
-        ("needs_review", "/dashboard?error=submission_needs_review"),
-    ],
-)
-def test_legacy_receipts_block_even_stale_replays(site, status, redirect):
+@pytest.mark.parametrize("status", ["succeeded", "processing", "needs_review"])
+def test_prior_delivery_blocks_even_stale_replays(site, status):
     client, sessions = site
     key = str(uuid4())
     client.get("/test-login/1")
     legacy(sessions, key, status, 16)
     response = client.post("/submit-all-requests", **payload(key))
-    assert response.headers["location"].startswith(redirect)
-    record = client.get(f"/draft-submissions/{key}").json()
-    assert record["status"] == status and "accepted" not in record
-    assert record["stale"] == (status == "processing")
+    assert response.status_code == 409
     with sessions() as db:
         assert db.query(Reimbursement).count() == 0
 
@@ -130,11 +94,7 @@ def test_correct_then_retry_after_profile_change_and_conflicting_reuse(
     )
     legacy(sessions, key, "rejected")
     submit = "/submit-all-requests"
-    assert (
-        client.post(submit, **payload(key, "1")).headers["location"]
-        == "/dashboard?error=below_minimum"
-    )
-    assert client.get(f"/draft-submissions/{key}").json()["status"] == "rejected"
+    assert client.post(submit, **payload(key, "1")).json()["error"] == "below_minimum"
     first = client.post(submit, **payload(key))
     ref = first.headers["x-reimbursement-reference"]
     assert first.headers["location"] == f"/success?submission_id={key}"
@@ -147,14 +107,9 @@ def test_correct_then_retry_after_profile_change_and_conflicting_reuse(
     assert len(activity) == 1
     assert client.post(submit, **payload(key, "123")).status_code == 409
     assert client.post(submit, **payload(key, content=b"%PDF-other")).status_code == 409
-    assert client.get(f"/draft-submissions/{key}").json()["status"] == "received"
     page = client.get(first.headers["location"])
-    assert (
-        ref in page.text
-        and f'data-id="{key}"' in page.text
-        and 'data-owner="1"' in page.text
-    )
-    url = f"/download-excel?submission_id={key}"
+    assert ref in page.text and "Received" in page.text
+    url = f"/submissions/{ref}/report"
     assert client.get(url).content.startswith(b"PK")
     with sessions() as db:
         assert db.query(Reimbursement).one().profile["name"] == "User 1"

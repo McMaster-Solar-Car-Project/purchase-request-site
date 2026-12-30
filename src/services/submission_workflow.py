@@ -21,7 +21,7 @@ from starlette.datastructures import FormData, UploadFile
 from src.core.settings import Settings, get_settings
 from src.data_processing import create_expense_report, create_purchase_request
 from src.db.models import ClaimDraft, Document, Receipt, ReceiptItem, Reimbursement
-from src.db.schema import DraftSubmission, SessionLocal, User
+from src.db.schema import SessionLocal, User
 from src.models.user_info import SubmissionUserInfo
 from src.models.user_service import (
     is_user_profile_complete,
@@ -29,7 +29,7 @@ from src.models.user_service import (
     save_void_cheque_to_file,
 )
 from src.services.invoice_forms import InvoiceForm, SubmissionError, parse_invoices
-from src.services.submission_tracking import accepted_batch
+from src.services.submission_tracking import accepted_batch, previously_submitted
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 DOCUMENT_UPLOAD_TYPES = {
@@ -96,7 +96,7 @@ def _build_submission_user_info(user: User) -> SubmissionUserInfo:
 @dataclass(frozen=True)
 class Acceptance:
     status: str
-    reference: str | None = None
+    reference: str
     created: bool = False
 
 
@@ -295,8 +295,7 @@ def review_stamp(user: User, draft: ClaimDraft) -> str:
 def _close_review(
     db: Session, owner: int, key: str, token: str | None, snapshot: User
 ) -> None:
-    # Serialize with legacy import and draft creation. The web server can be
-    # preparing a workbook while another device is saving a newer revision.
+    # Recheck for edits made while the workbook was being prepared.
     member = db.get(User, owner, with_for_update=True)
     if (
         not member
@@ -320,7 +319,6 @@ def _close_review(
     draft.updated_at = datetime.now(UTC)
     draft.invoices = []
     draft.attachments = []
-    draft.import_hash = None
 
 
 def accept_submission(
@@ -331,13 +329,9 @@ def accept_submission(
     settings = get_settings()
     with SessionLocal() as db:
         existing = accepted_batch(db, user_id, key_text)
-        legacy = db.get(DraftSubmission, (user_id, key_text))
-        if existing is None and legacy and legacy.status != "rejected":
-            return Acceptance(legacy.status)
-        if (
-            not existing
-            and review_token is None
-            and db.get(ClaimDraft, (user_id, key_text))
+        if not existing and (
+            previously_submitted(db, user_id, key_text)
+            or (review_token is None and db.get(ClaimDraft, (user_id, key_text)))
         ):
             raise SubmissionConflictError
         user = db.get(User, user_id)
@@ -392,7 +386,7 @@ def accept_submission(
                     _close_review(db, user_id, key_text, review_token, user)
                     _publish(db, batch, forms, documents)
                 except (IntegrityError, SubmissionConflictError):
-                    # The other device may have closed this same review while
+                    # A concurrent request may have closed this review while
                     # this request was preparing its own copy of the reports.
                     db.rollback()
                     winner = accepted_batch(db, user_id, key_text)

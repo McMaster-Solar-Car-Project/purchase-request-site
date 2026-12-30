@@ -1,5 +1,4 @@
 import hashlib
-import json
 import os
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -218,38 +217,12 @@ def test_review_rechecks_revision_profile_and_immutable_files(site, signed_in_cl
     assert client.get(report).status_code == 503
 
 
-def import_body():
-    p = purchase()
-    return {
-        "owner_id": 1,
-        "id": uid(),
-        "invoices": [p],
-        "files": [
-            {
-                "invoice_id": p["id"],
-                "kind": "receipt",
-                "size": len(FILE),
-                "sha256": hashlib.sha256(FILE).hexdigest(),
-            }
-        ],
-    }
-
-
-def send_import(client, body, content=FILE):
-    return client.post(
-        BASE + "/import",
-        headers=headers(),
-        data={"manifest": json.dumps(body)},
-        files={"file": ("old.pdf", content, "application/pdf")},
-    )
-
-
 @pytest.mark.parametrize(
     "status", ["processing", "succeeded", "needs_review", "rejected"]
 )
-def test_legacy_receipts_control_import(site, signed_in_client, status):
+def test_existing_submission_protects_draft_id(site, signed_in_client, status):
     client, sessions = site
-    body = import_body()
+    body = {"id": uid(), "invoices": [purchase()]}
     with sessions.begin() as db:
         now = datetime.now(UTC)
         db.add(
@@ -261,30 +234,8 @@ def test_legacy_receipts_control_import(site, signed_in_client, status):
                 updated_at=now,
             )
         )
-    response = send_import(client, body)
+    response = client.post(BASE, json=body, headers=headers())
     assert response.status_code == (200 if status == "rejected" else 409)
-
-
-def test_import_repeating_accepted_wrong_account_and_other_active(signed_in_client):
-    client = signed_in_client
-    body = import_body()
-    assert send_import(client, {**body, "owner_id": 2}).status_code == 403
-    assert send_import(client, body, FILE[:-1]).status_code == 422
-    assert client.get(CURRENT).json()["id"] is None
-    response = send_import(client, body)
-    assert response.status_code == 200, response.text
-    assert send_import(client, body).json() == response.json()
-    assert send_import(client, import_body()).status_code == 409
-    assert len(client.get(CURRENT).json()["attachments"]) == 1
-    url = BASE + "/" + body["id"]
-    token = client.post(url + "/review", headers=headers()).json()["token"]
-    assert (
-        client.post(
-            url + "/submit", headers=headers(), json={"token": token}
-        ).status_code
-        == 200
-    )
-    assert send_import(client, body).status_code == 409
 
 
 def test_configured_minimum_and_review_limits(signed_in_client, monkeypatch):
@@ -343,14 +294,12 @@ def test_draft_cleanup_after_submission_preserves_verified_report(
     assert unknown.exists()
     assert draft_files.sweep(apply=True) == 0
     report = f"/submissions/{result['reference']}/report"
-    by_key = "/download-excel?submission_id=" + draft["id"]
     result = client.get(report)
     assert result.status_code == 200
-    assert result.content == client.get(by_key).content
+    assert result.content.startswith(b"PK")
     assert "no-store" in result.headers["Cache-Control"]
     client.get("/test-login/2")
-    for url in (report, by_key):
-        assert client.get(url).status_code == 404
+    assert client.get(report).status_code == 404
     client.get("/test-login/1")
     with sessions.begin() as db:
         purchase_doc = db.query(Document).filter_by(kind="purchase").one()

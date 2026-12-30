@@ -1,15 +1,14 @@
-"""Remote operations. A write is exactly one HTTP attempt, even on 401 or 307."""
+"""Google Drive and Sheets operations for the delivery worker."""
 
-import json
 import mimetypes
 from dataclasses import dataclass
-from urllib.parse import quote
-from uuid import uuid4
+from io import BytesIO
 
-import requests
-from google.auth.transport.requests import Request
+import httplib2
 from google.oauth2.service_account import Credentials
-from requests.adapters import HTTPAdapter
+from google_auth_httplib2 import AuthorizedHttp
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaIoBaseUpload
 
 from src.core.settings import get_settings
 from src.db.models import Document
@@ -19,9 +18,6 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/spreadsheets",
 ]
-DRIVE = "https://www.googleapis.com/drive/v3/files"
-UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
-SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
 
 
 def _escape_drive_query_literal(value: str) -> str:
@@ -47,9 +43,8 @@ class SheetRow:
     values: list[str]
 
     @property
-    def url(self) -> str:
-        cell_range = quote(f"'{self.tab}'!A:H", safe="")
-        return f"{SHEETS}/{quote(self.sheet_id, safe='')}/values/{cell_range}"
+    def cell_range(self) -> str:
+        return f"'{self.tab}'!A:H"
 
 
 type Target = DriveEntry | SheetRow
@@ -66,42 +61,63 @@ def _verify_entry(entry: DriveEntry, result: dict) -> str:
     return result["id"]
 
 
+class WriteConnection(httplib2.HTTPSConnectionWithTimeout):
+    # Even with SDK retries off, httplib2 resends after a lost status line.
+    # Only the worker may decide to retry, after checking Drive or Sheets.
+    sent = False
+
+    def request(self, *args, **kwargs):
+        if self.sent:
+            raise ConnectionError("Google write acknowledgement lost")
+        self.sent = True
+        return super().request(*args, **kwargs)
+
+
+class GoogleHttp(AuthorizedHttp):
+    write_connection = WriteConnection
+
+    def __init__(self, credentials):
+        transport = httplib2.Http(timeout=35, proxy_info=None)
+        transport.follow_redirects = False
+        super().__init__(credentials, http=transport, max_refresh_attempts=0)
+
+    def request(self, uri, method="GET", *args, **kwargs):
+        if method != "POST":
+            return super().request(uri, method, *args, **kwargs)
+        self.close()  # httplib2 caches connections by host, regardless of type.
+        try:
+            return super().request(
+                uri, method, *args, connection_type=self.write_connection, **kwargs
+            )
+        finally:
+            self.close()
+
+
 class Finance:
-    def __init__(self) -> None:
-        settings = get_settings()
-        self.credentials = Credentials.from_service_account_info(
-            settings.google_service_account_info, scopes=SCOPES
+    def __init__(self, http: GoogleHttp | None = None) -> None:
+        self.http = http or GoogleHttp(
+            Credentials.from_service_account_info(
+                get_settings().google_service_account_info, scopes=SCOPES
+            )
         )
-        self.http = requests.Session()
-        self.http.trust_env = False
-        self.http.mount("https://", HTTPAdapter(max_retries=0))
+        self.files = build("drive", "v3", http=self.http, static_discovery=True).files()
+        self.sheets = build(
+            "sheets", "v4", http=self.http, static_discovery=True
+        ).spreadsheets()
 
     def close(self) -> None:
         self.http.close()
 
-    def _request(self, method: str, url: str, **kwargs) -> dict:
-        headers = kwargs.pop("headers", {})
-        # Authorize before sending. AuthorizedSession and discovery transports
-        # can replay a mutation internally after a connection or auth error.
-        self.credentials.before_request(
-            Request(session=self.http), method, url, headers
-        )
-        with self.http.request(
-            method,
-            url,
-            headers=headers,
-            timeout=(5, 35),
-            allow_redirects=False,
-            **kwargs,
-        ) as response:
-            if not 200 <= response.status_code < 300:
-                raise OSError(f"Finance HTTP {response.status_code}")
-            return response.json()
-
     def lookup(self, target: Target) -> str | None:
         if isinstance(target, SheetRow):
-            result = self._request(
-                "GET", target.url, params={"valueRenderOption": "UNFORMATTED_VALUE"}
+            result = (
+                self.sheets.values()
+                .get(
+                    spreadsheetId=target.sheet_id,
+                    range=target.cell_range,
+                    valueRenderOption="UNFORMATTED_VALUE",
+                )
+                .execute(num_retries=0)
             )
             if not result.get("range"):
                 raise ReviewError("missing Sheets range")
@@ -119,16 +135,12 @@ class Finance:
 
         name = _escape_drive_query_literal(target.name)
         parent = _escape_drive_query_literal(target.parent)
-        result = self._request(
-            "GET",
-            DRIVE,
-            params={
-                "q": f"name='{name}' and '{parent}' in parents and trashed=false",
-                "fields": "nextPageToken,incompleteSearch,files(id,name,mimeType,sha256Checksum)",
-                "supportsAllDrives": "true",
-                "includeItemsFromAllDrives": "true",
-            },
-        )
+        result = self.files.list(
+            q=f"name='{name}' and '{parent}' in parents and trashed=false",
+            fields="nextPageToken,incompleteSearch,files(id,name,mimeType,sha256Checksum)",
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
+        ).execute(num_retries=0)
         matches = result.get("files")
         if (
             not isinstance(matches, list)
@@ -141,11 +153,15 @@ class Finance:
 
     def write(self, target: Target, content: bytes | None) -> str:
         if isinstance(target, SheetRow):
-            result = self._request(
-                "POST",
-                target.url + ":append",
-                params={"valueInputOption": "RAW"},
-                json={"values": [target.values]},
+            result = (
+                self.sheets.values()
+                .append(
+                    spreadsheetId=target.sheet_id,
+                    range=target.cell_range,
+                    valueInputOption="RAW",
+                    body={"values": [target.values]},
+                )
+                .execute(num_retries=0)
             )
             update = result.get("updates", {})
             if (
@@ -157,29 +173,18 @@ class Finance:
             return update["updatedRange"]
 
         metadata = {"name": target.name, "parents": [target.parent]}
-        params = {
-            "supportsAllDrives": "true",
-            "fields": "id,name,mimeType,sha256Checksum",
-        }
+        media = None
         if target.document is None:
-            result = self._request(
-                "POST", DRIVE, params=params, json={**metadata, "mimeType": FOLDER_MIME}
-            )
+            metadata["mimeType"] = FOLDER_MIME
         else:
             if content is None:
                 raise ReviewError("missing file")
-            boundary = uuid4().hex
             mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-            body = (
-                f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
-                f"{json.dumps(metadata)}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n"
-            ).encode()
-            body += content + f"\r\n--{boundary}--\r\n".encode()
-            result = self._request(
-                "POST",
-                UPLOAD,
-                params={**params, "uploadType": "multipart"},
-                headers={"Content-Type": f"multipart/related; boundary={boundary}"},
-                data=body,
-            )
+            media = MediaIoBaseUpload(BytesIO(content), mimetype=mime)
+        result = self.files.create(
+            body=metadata,
+            media_body=media,
+            supportsAllDrives=True,
+            fields="id,name,mimeType,sha256Checksum",
+        ).execute(num_retries=0)
         return _verify_entry(target, result)

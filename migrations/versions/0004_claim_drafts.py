@@ -19,7 +19,6 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("invoices", sa.JSON(), nullable=False),
         sa.Column("attachments", sa.JSON(), nullable=False),
-        sa.Column("import_hash", sa.String(length=64), nullable=True),
         sa.Column("review_hash", sa.String(length=64), nullable=True),
         sa.CheckConstraint(
             "state IN ('active','submitted','discarded')", name="claim_draft_state"

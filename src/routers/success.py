@@ -2,19 +2,18 @@
 Success router for the /success endpoint.
 """
 
-from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from src.core.business_time import business_time
+from src.core.business_time import business_time, stored_utc
 from src.db.schema import get_db
 from src.routers.utils import Principal, current_member, templates
 from src.services.submission_tracking import (
+    accepted_batch,
     purchase_report,
-    submission_status,
     verified_report,
 )
 
@@ -30,30 +29,18 @@ def success_page(
 ):
     if not submission_id:
         return RedirectResponse("/dashboard", status_code=303)
-    receipt = submission_status(db, account.id, str(submission_id))
-    if not receipt.get("accepted") and receipt["status"] != "succeeded":
+    receipt = accepted_batch(db, account.id, str(submission_id))
+    if not receipt:
         return RedirectResponse("/dashboard", status_code=303)
-
-    report = None
-    generated = None
-    if receipt.get("accepted"):
-        generated = business_time(datetime.fromisoformat(receipt["accepted_at"]))
-        doc = purchase_report(db, receipt["reference"])
-        if doc and verified_report(doc):
-            report = doc.filename
-        receipt["pending"] = doc is None and receipt["status"] in (
-            "received",
-            "delivering",
-        )
-
+    doc = purchase_report(db, receipt.reference)
     return templates.TemplateResponse(
         request=request,
         name="success.html",
         context={
-            "report": report,
-            "current_time": generated,
+            "report": doc.filename if doc and verified_report(doc) else None,
+            "pending": doc is None and receipt.status in ("received", "delivering"),
+            "current_time": business_time(stored_utc(receipt.accepted_at)),
             "receipt": receipt,
-            "submitted_draft_id": str(submission_id),
-            "draft_owner_id": account.id,
         },
+        headers={"Cache-Control": "private, no-store"},
     )

@@ -45,9 +45,7 @@ def verified_file(draft: ClaimDraft, doc: dict) -> Path:
 
 
 @contextmanager
-def stage(
-    user_id: int, key: str, files: list[tuple[FileSpec, UploadFile]], used: int = 0
-):
+def stage(user_id: int, key: str, spec: FileSpec, upload: UploadFile, used: int):
     settings = get_settings()
     folder = directory(user_id, key)
     budget = UploadBudget(
@@ -57,32 +55,27 @@ def stage(
         folder.mkdir(mode=0o700, exist_ok=True)
         if folder.is_symlink():
             raise SubmissionError("invalid_file", "Invalid draft directory")
-        documents = []
-        for spec, upload in files:
-            ident = str(uuid4())
-            name = Path((upload.filename or "").replace("\\", "/")).name
-            if not name or len(name) > 255 or not name.isprintable():
-                raise SubmissionError(
-                    "invalid_file", "Choose a file with a shorter, printable name."
-                )
-            path = budget.save(upload, folder, ident)
-            with path.open("rb") as stream:
-                os.fsync(stream.fileno())
-            if path.stat().st_size != spec.size or checksum(path) != spec.sha256:
-                raise SubmissionError(
-                    "interrupted_upload", "The upload was incomplete. Try again."
-                )
-            documents.append(
-                {
-                    **spec.model_dump(mode="json"),
-                    "id": ident,
-                    "name": name,
-                    "type": upload.content_type,
-                }
+        ident = str(uuid4())
+        name = Path((upload.filename or "").replace("\\", "/")).name
+        if not name or len(name) > 255 or not name.isprintable():
+            raise SubmissionError(
+                "invalid_file", "Choose a file with a shorter, printable name."
+            )
+        path = budget.save(upload, folder, ident)
+        with path.open("rb") as stream:
+            os.fsync(stream.fileno())
+        if path.stat().st_size != spec.size or checksum(path) != spec.sha256:
+            raise SubmissionError(
+                "interrupted_upload", "The upload was incomplete. Try again."
             )
         _sync_directory(folder)
         _sync_directory(folder.parent)
-        yield documents
+        yield {
+            **spec.model_dump(mode="json"),
+            "id": ident,
+            "name": name,
+            "type": upload.content_type,
+        }
 
 
 @contextmanager

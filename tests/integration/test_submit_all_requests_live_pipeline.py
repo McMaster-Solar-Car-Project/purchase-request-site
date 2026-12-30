@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.db.models import Reimbursement
 from src.services import delivery, submission_workflow
 from src.services.finance import Finance
 
@@ -55,15 +56,14 @@ def test_submit_all_requests_live_pipeline(
 
     assert response.status_code == 303
     assert response.headers["location"] == f"/success?submission_id={draft_id}"
-    status = signed_in_client.get(f"/draft-submissions/{draft_id}").json()
-    assert status["status"] == "received"
+    reference = response.headers["X-Reimbursement-Reference"]
+    with site[1]() as db:
+        assert db.get_one(Reimbursement, reference).status == "received"
     monkeypatch.setattr(delivery, "SessionLocal", site[1])
     monkeypatch.setattr(delivery, "get_settings", lambda: settings)
     work = delivery.claim()
-    assert work and work.reference == status["reference"]
+    assert work and work.reference == reference
     with closing(Finance()) as client:
         delivery.deliver(work, client)
-    assert (
-        signed_in_client.get(f"/draft-submissions/{draft_id}").json()["status"]
-        == "delivered"
-    )
+    with site[1]() as db:
+        assert db.get_one(Reimbursement, reference).status == "delivered"

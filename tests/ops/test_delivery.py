@@ -309,7 +309,7 @@ def test_only_one_writer_can_save_a_draft_revision(queue):
 
     key = uuid4()
     with queue() as session:
-        drafts.create(session, 1, NewDraft(id=key), [])
+        drafts.create(session, 1, NewDraft(id=key))
     barrier = Barrier(2)
 
     def save(_):
@@ -328,15 +328,14 @@ def test_only_one_writer_can_save_a_draft_revision(queue):
 @pytest.mark.parametrize("edit", [True, False])
 def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch, edit):
     from src.db.models import ClaimDraft
-    from src.models.drafts import ImportDraft
+    from src.models.drafts import FileSpec, NewDraft
     from src.services import drafts
     from src.services.draft_files import submission_data
 
     key, invoice = uuid4(), uuid4()
     content = b"%PDF-synthetic"
-    body = ImportDraft.model_validate(
+    body = NewDraft.model_validate(
         {
-            "owner_id": 1,
             "id": key,
             "invoices": [
                 {
@@ -353,15 +352,13 @@ def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch, ed
                     ],
                 }
             ],
-            "files": [
-                {
-                    "invoice_id": invoice,
-                    "kind": "receipt",
-                    "size": len(content),
-                    "sha256": hashlib.sha256(content).hexdigest(),
-                }
-            ],
         }
+    )
+    spec = FileSpec(
+        invoice_id=invoice,
+        kind="receipt",
+        size=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
     )
     file = UploadFile(
         BytesIO(content),
@@ -369,9 +366,10 @@ def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch, ed
         headers=Headers({"content-type": "application/pdf"}),
     )
     with queue() as session:
-        drafts.import_legacy(session, 1, body, FormData({"file": file}))
+        drafts.create(session, 1, body)
+        drafts.upload_file(session, 1, str(key), 1, spec, file)
     with queue.begin() as session:
-        review = drafts.locked(session, 1, str(key), 1)
+        review = drafts.locked(session, 1, str(key), 2)
         token = workflow.review_stamp(session.get(User, 1), review)
         review.review_hash = token
 
@@ -381,7 +379,7 @@ def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch, ed
     def concurrent_publish(*args):
         if edit:
             with queue() as session:
-                draft = drafts.locked(session, 1, str(key), 1)
+                draft = drafts.locked(session, 1, str(key), 2)
                 draft.invoices = [{**draft.invoices[0], "vendor_name": "New vendor"}]
                 drafts.save(session, draft)
         else:

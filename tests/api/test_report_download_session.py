@@ -22,4 +22,4 @@ def test_report_requires_owned_submission(signed_in_client, query):
 
     assert client.get("/legacy-session").status_code == 200
     assert client.get("/success" + query).headers["location"] == "/dashboard"
-    assert client.get("/download-excel" + query).status_code == 404
+    assert client.get(f"/submissions/{uuid4()}/report" + query).status_code == 404

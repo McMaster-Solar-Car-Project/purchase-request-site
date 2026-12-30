@@ -132,7 +132,7 @@ def test_password_change_requires_old_password_and_revokes_everything(site, mail
         assert not verify_password(user.password_hash, PASSWORD)
     assert mailbox[-1][0] == ADDRESS and "password changed" in mailbox[-1][2]
     client.cookies.update(stale)
-    assert client.get("/download-excel").headers["location"] == "/login"
+    assert client.get("/submissions").headers["location"] == "/login"
     assert "invalid or has expired" in redeem(client, "reset", reset).text
     assert login(client, password=NEW).status_code == 303
 
@@ -251,7 +251,7 @@ def test_unverified_member_enrolls_before_access(site, mailbox):
     assert login(client).headers["location"] == "/enroll"
     assert client.get("/dashboard").headers["location"] == "/enroll"
     assert client.get("/edit-profile").headers["location"] == "/enroll"
-    assert client.get(f"/draft-submissions/{uuid4()}").status_code == 401
+    assert client.get("/api/drafts/current").status_code == 401
     submit(
         client, "/account/email", current_password=PASSWORD, email="private@example.org"
     )
@@ -290,7 +290,7 @@ def test_invite_resend_disable_and_club_recovery_keep_claims(site, mailbox):
         "/account",
         "/edit-profile",
         "/dashboard",
-        "/download-excel",
+        "/submissions",
         "/success",
     ):
         client.cookies.update(stale)
@@ -308,7 +308,7 @@ def test_invite_resend_disable_and_club_recovery_keep_claims(site, mailbox):
         login(client, email="recovered@example.org", password=NEW).headers["location"]
         == "/home"
     )
-    assert client.get(f"/draft-submissions/{draft}").json()["user_id"] == 1
+    assert client.get("/api/drafts/current").json()["owner"] == 1
     with sessions() as db:
         assert db.get_one(User, 1).void_cheque == b"%PDF-test"
         with pytest.raises(ValueError, match="unavailable"):

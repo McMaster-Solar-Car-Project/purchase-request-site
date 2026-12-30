@@ -9,7 +9,7 @@ from uuid import UUID
 from src.db.models import DeliveryAudit, DeliveryStep, Reimbursement
 from src.db.schema import SessionLocal, check_database
 from src.services.delivery import Plan, Remote
-from src.services.finance import Finance, ReviewError
+from src.services.finance import Finance
 from src.services.submission_workflow import clean_orphans
 
 
@@ -70,7 +70,7 @@ def operate(
     error = "no exact match"
     try:
         found = remote.lookup(target)
-    except (ReviewError, OSError) as exc:
+    except Exception as exc:  # Keep SDK response bodies out of logs and audit data.
         error = type(exc).__name__
         found = None
     with SessionLocal.begin() as db:

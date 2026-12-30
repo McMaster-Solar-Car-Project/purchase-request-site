@@ -63,7 +63,7 @@ def test_versioned_assets_serve_entry_script_and_relative_imports() -> None:
         module_url = urljoin(entry_url, "./dashboard/autosave.js")
         module = client.get(module_url)
         assert module.status_code == 200
-        nested_url = urljoin(module_url, "./draft-storage.js")
+        nested_url = urljoin(module_url, "./api.js")
         assert nested_url.startswith(f"{STATIC_ASSET_PREFIX}/")
         assert client.get(nested_url).status_code == 200
 

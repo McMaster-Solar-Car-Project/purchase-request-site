@@ -2,12 +2,11 @@
 
 import os
 from contextlib import closing
-from urllib.parse import quote
 
 import pytest
 
 from src.core.settings import get_settings
-from src.services.finance import DRIVE, FOLDER_MIME, SHEETS, Finance
+from src.services.finance import FOLDER_MIME, Finance
 
 pytestmark = pytest.mark.skipif(
     not all(
@@ -25,11 +24,9 @@ def test_google_sheets_connection_reads_metadata():
     settings = get_settings()
     assert settings.is_testing
     with closing(Finance()) as client:
-        metadata = client._request(
-            "GET",
-            f"{SHEETS}/{quote(settings.google_sheet_id, safe='')}",
-            params={"fields": "sheets(properties(title))"},
-        )
+        metadata = client.sheets.get(
+            spreadsheetId=settings.google_sheet_id, fields="sheets(properties(title))"
+        ).execute(num_retries=0)
     assert any(
         tab["properties"]["title"] == settings.sheet_tab_name
         for tab in metadata["sheets"]
@@ -45,9 +42,7 @@ def test_google_drive_connection_reads_folder():
         and settings.google_drive_parent_folder_id == folder
     )
     with closing(Finance()) as client:
-        result = client._request(
-            "GET",
-            f"{DRIVE}/{quote(folder, safe='')}",
-            params={"fields": "id,mimeType", "supportsAllDrives": "true"},
-        )
+        result = client.files.get(
+            fileId=folder, fields="id,mimeType", supportsAllDrives=True
+        ).execute(num_retries=0)
     assert result["id"] == folder and result["mimeType"] == FOLDER_MIME

@@ -18,7 +18,6 @@ from src.db.schema import get_db
 from src.models.drafts import (
     Evidence,
     FileSpec,
-    ImportDraft,
     Item,
     NewDraft,
     Purchase,
@@ -74,25 +73,7 @@ def current(request: Request, db: Database, member: Member):
 
 @router.post("")
 def create(body: NewDraft, db: Database, member: Member):
-    return drafts.create(db, member.id, body, [])
-
-
-@router.post("/import")
-async def import_draft(request: Request, db: Database, member: Member):
-    async with request.form(
-        max_files=MAX_FORMS * 2, max_fields=1, max_part_size=8 * 1024 * 1024
-    ) as form:
-        try:
-            payload = ImportDraft.model_validate_json(str(form.get("manifest", "")))
-            return await run_in_threadpool(
-                drafts.import_legacy, db, member.id, payload, form
-            )
-        except ValidationError as exc:
-            raise HTTPException(
-                422, "Unsupported local draft. Your original is still on this device."
-            ) from exc
-        except SubmissionError as exc:
-            raise HTTPException(422, str(exc)) from exc
+    return drafts.create(db, member.id, body)
 
 
 @router.delete("/{draft_id}")
@@ -299,8 +280,6 @@ def submit(
         raise HTTPException(
             422, "Check your files and profile, then review again."
         ) from exc
-    if not receipt.reference:
-        raise HTTPException(409, "Check the submission status before continuing.")
     if receipt.created:
         log_user_activity(PURCHASE_REQUEST_SUBMITTED, member.login_email)
     return {"reference": receipt.reference, "status": receipt.status}

@@ -21,7 +21,13 @@ image, Drive parent, spreadsheet, tab and writable `<project>_sessions` volume.
 
 ## First upgrade
 
-**Schedule maintenance.** Alembic verifies an unversioned legacy schema before
+Before maintenance, ask members to finish any drafts saved only in the old
+browser or keep copies of the details and attachments. The new dashboard does
+not import or delete browser drafts. Members should check with Finance before
+re-entering a claim whose submission was interrupted. Existing submission IDs
+still block duplicate delivery.
+
+Alembic verifies an unversioned legacy schema before
 adoption. On drift, inspect the database and search path and resolve the mismatch
 on a restored copy. Never stamp manually. Migration `0002_accounts` locks users,
 hashes passwords once with Argon2id and permanently removes the plaintext column.
@@ -144,6 +150,12 @@ preserves claims and documents. A verified invitation by ID restores access.
 
 ## Delivery recovery
 
+The worker uses Google's Python client for Drive and Sheets. Keep automatic
+write retries off. After a dropped response the worker checks what Google saved
+before taking any further action. Run `bash tests/ops/delivery.sh` after changing
+the Google client or its HTTP dependencies. It simulates dropped responses on
+an isolated network.
+
 A reference means durable receipt. `received` includes retries, `delivering`
 indicates a worker lease and `delivered` requires confirmed remote IDs.
 Finance handles approval and payment. For `needs_review`, tell the member to
@@ -165,11 +177,11 @@ reconciliation, then confirm delivery with `inspect`. These commands are audited
 
 ## Draft retention
 
-Each member can have one active draft. Wait for a confirmed save before switching
-devices. For conflicts, compare saved and local values before applying edits.
-Import an older draft from the original browser and account. Submitted or
-unresolved IDs are blocked. The local copy stays until the server values and
-downloaded files match. Never clear browser storage to repair a failed import.
+Each member has one active draft. Wait for “Saved to your account” before
+closing the page. If a save fails, keep the tab open and retry. A stale tab
+cannot overwrite newer work. Copy any unsaved text before choosing “Use saved
+version”. Recheck the receipt filename after an interrupted upload. If the
+confirmation page fails, check claim history before starting a new claim.
 
 Drafts have no automatic expiry. Discard or submission clears the editable
 payload and retains the ID for replay protection. Accepted files stay separate.

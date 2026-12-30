@@ -3,7 +3,6 @@ import { render, refresh, values } from "./forms.js";
 
 const $ = id => document.getElementById(id);
 const status = text => { $("draft-status").textContent = text; };
-const copy = value => structuredClone(value);
 
 export class DashboardAutosave {
     dirty = new Set();
@@ -99,7 +98,7 @@ export class DashboardAutosave {
             this.recover(action, retryLabel);
         } finally {
             this.busy = false;
-            $("editor").inert = this.failed;
+            $("editor").inert = this.failed && $("latest").hidden;
             $("check").inert = this.failed;
             // Restore keyboard focus before the next key event can arrive.
             if (!this.failed) focusTarget?.focus();
@@ -113,7 +112,7 @@ export class DashboardAutosave {
         $("recovery").hidden = true;
     }
 
-    async recover(action, retryLabel = "Retry save") {
+    recover(action, retryLabel = "Retry save") {
         if (this.failed) return;
         this.failed = true;
         $("editor").inert = true;
@@ -122,10 +121,9 @@ export class DashboardAutosave {
         const error = this.error;
         $("failure").textContent = error.status ? error.message : "Connection interrupted. Keep this tab open and retry to confirm your changes.";
         $("recovery").hidden = false;
-        $("differences").replaceChildren();
         $("failure").focus();
         $("sign-in").hidden = error.status !== 401;
-        $("latest").hidden = $("apply-edits").hidden = true;
+        $("latest").hidden = true;
         const retry = $("retry");
         retry.hidden = false;
         retry.textContent = retryLabel;
@@ -143,59 +141,22 @@ export class DashboardAutosave {
                 $("back").click();
                 status(this.dirty.size ? "Unsaved changes" : "Previous version kept");
             };
-        } else if ([409,404].includes(error.status) && this.state) {
-            try {
-                const latest = await request();
-                this.conflict(latest);
-                if (!this.dirty.size && retryLabel === "Retry upload") {
-                    $("failure").textContent = "The draft changed during upload. Load the saved version and check the file before choosing it again.";
-                }
-            } catch (again) {
-                $("failure").textContent = again.message;
-                $("sign-in").hidden = again.status !== 401;
-            }
+        } else if ([409, 404].includes(error.status) && this.state) {
+            clearTimeout(this.timer);
+            retry.hidden = true;
+            $("failure").textContent = this.dirty.size
+                ? "This draft changed. Copy any unsaved text before loading the saved version."
+                : "The draft or profile changed. Load the saved version and check your receipts before continuing.";
+            $("editor").inert = false;
+            for (const input of $("editor").querySelectorAll("input, textarea")) input.readOnly = true;
+            for (const control of $("editor").querySelectorAll("button, select, input[type=file]")) control.disabled = true;
+            $("latest").hidden = false;
+            $("latest").onclick = () => {
+                if (this.dirty.size && !confirm("Discard your unsaved edits and load the saved version?")) return;
+                this.dirty.clear();
+                this.failed = false;
+                location.reload();
+            };
         }
-    }
-
-    conflict(latest) {
-        const merged = copy(latest);
-        const changes = [];
-        let applicable = latest.id === this.state.id && this.dirty.size > 0;
-        for (const card of this.dirty) {
-            const mine = values(card);
-            const base = this.state.invoices.find(p => p.id === mine.id);
-            const saved = merged.invoices.find(p => p.id === mine.id);
-            if (!saved) { applicable = false; break; }
-            function overlay(original, edited, target) {
-                for (const [key, value] of Object.entries(edited)) {
-                    if (key === "id" || key === "items" || original[key] === value) continue;
-                    if (!target) { applicable = false; continue; }
-                    const difference = document.createElement("p");
-                    difference.textContent = `${key.replaceAll("_", " ")} · Saved “${target[key]}” · Yours “${value}”`;
-                    $("differences").append(difference);
-                    target[key] = value;
-                }
-            }
-            overlay(base, mine, saved);
-            for (const item of mine.items) overlay(base.items.find(row => row.id === item.id), item, saved.items.find(row => row.id === item.id));
-            changes.push(saved);
-        }
-        $("retry").hidden = true;
-        $("latest").hidden = false;
-        $("latest").onclick = () => {
-            if (this.dirty.size && !confirm("Discard your unsaved edits and use the saved version?")) return;
-            this.dirty.clear();
-            this.unlock();
-            this.show(latest);
-            $("back").click();
-        };
-        $("apply-edits").hidden = !applicable;
-        $("apply-edits").onclick = () => {
-            this.show(merged, changes[0].id);
-            this.state = latest;
-            this.dirty = new Set(changes.map(p => document.querySelector(`details[data-id="${p.id}"]`)));
-            this.unlock();
-            this.run(async () => {});
-        };
     }
 }

@@ -18,7 +18,6 @@
     </header>
 
     <section class="app-card status-card">
-        {% if receipt.accepted %}
         <p><strong>Reference {{ receipt.reference }}</strong></p>
         <p role="status">
             {% if receipt.status == "received" %}Received. Delivery to Finance is queued.
@@ -28,12 +27,9 @@
             {% endif %}
             You can close this page. Check delivery later in Claim history.
         </p>
-        {% endif %}
-        <p id="submitted-draft" class="notice" role="status" data-owner="{{ draft_owner_id }}" data-id="{{ submitted_draft_id }}">Your submission is confirmed.</p>
-        {% if receipt.accepted and not report %}
-        <p>{% if receipt.pending %}Report pending. Check Claim history later.{% else %}Report unavailable. Contact Finance with your reference.{% endif %}</p>
-        {% endif %}
-        {% if report %}
+        {% if not report %}
+        <p>{% if pending %}Report pending. Check Claim history later.{% else %}Report unavailable. Contact Finance with your reference.{% endif %}</p>
+        {% else %}
         <div class="request-panel highlight-panel">
             <p><strong>Your purchase request has been compiled into an Excel report.</strong></p>
             <div class="meta-row">
@@ -52,8 +48,4 @@
         </footer>
     </section>
 </main>
-{% endblock %}
-
-{% block scripts %}
-<script type="module" src="{{ static_asset_prefix }}/js/draft-success.js"></script>
 {% endblock %}

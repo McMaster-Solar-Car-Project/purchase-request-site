@@ -217,7 +217,7 @@ def other_member(browser, app_origin):
     page.context.close()
 
 
-def test_phone_laptop_conflict_review_and_previous_report(
+def test_stale_tab_review_and_previous_report(
     browser, app_origin, tmp_path, other_member
 ):
     phone = device(browser, app_origin, 1, True)
@@ -271,10 +271,23 @@ def test_phone_laptop_conflict_review_and_previous_report(
     mobile.locator("[data-field=vendor_name]").fill("Phone store")
     saved(phone)
     first.locator("[data-field=usage]").fill("Laptop purpose")
-    laptop.locator("#apply-edits").click()
-    saved(laptop)
+    laptop.locator("#latest").wait_for()
+    edited = first.locator("[data-field=usage]")
+    assert edited.input_value() == "Laptop purpose" and not edited.is_editable()
+    assert (
+        phone.request.get(current).json()["invoices"][0]["items"][0]["usage"]
+        == "Display"
+    )
+    laptop.once("dialog", lambda dialog: dialog.dismiss())
+    laptop.locator("#latest").click()
+    assert edited.input_value() == "Laptop purpose"
+    laptop.once("dialog", lambda dialog: dialog.accept())
+    with laptop.expect_navigation():
+        laptop.locator("#latest").click()
+    ready(laptop)
+    first.locator("summary").press("Enter")
     assert first.locator("[data-field=vendor_name]").input_value() == "Phone store"
-    assert first.locator("[data-field=usage]").input_value() == "Laptop purpose"
+    assert edited.input_value() == "Display"
     second = add(laptop)
     details(second, "USD vendor", "99.12345678", True)
     attach(second)
@@ -315,86 +328,16 @@ def test_phone_laptop_conflict_review_and_previous_report(
         page.context.close()
 
 
-def test_local_import_lost_responses_and_upload_recovery(browser, app_origin):
+def test_lost_responses_and_upload_recovery(browser, app_origin):
     page = device(browser, app_origin, 3)
-    page.evaluate("""async () => {
-        const db = await new Promise(resolve => {
-            const open = indexedDB.open("purchase-request-drafts",1);
-            open.onsuccess = () => resolve(open.result);
-        });
-        const tx = db.transaction(["drafts","attachments"],"readwrite");
-        for (const ownerId of ["3","4"]) {
-            const draftId=crypto.randomUUID();
-            const forms=Array.from({length:25},(_,i)=>({
-                number:i+1,itemCount:1,fields:{["currency_"+(i+1)]:"CAD",["item_quantity_"+(i+1)+"_1"]:"1"}
-            }));
-            forms[7]={number:8,itemCount:0,fields:{vendor_name_8:"Saved shop " + ownerId}};
-            forms[24]={number:25,itemCount:1,fields:{vendor_name_25:"Another",item_name_25_1:"Wire",item_price_25_1:"4.12345678"}};
-            tx.objectStore("drafts").put({draftId,ownerId,schemaVersion:1,revision:42,state:"active",forms});
-            tx.objectStore("attachments").put({ownerId,draftId,name:"invoice_file_8",file:new File(["%PDF-original"],"local.pdf")});
-        }
-        await new Promise(resolve=>tx.oncomplete=resolve);
-        db.close();
-    }""")
-
-    def prior_status(status):
-        return lambda route: route.fulfill(
-            json={"status": status, "user_id": 3, "accepted": status == "received"}
-        )
-
-    for status in ("processing", "succeeded", "needs_review", "received"):
-        page.route("**/draft-submissions/*", prior_status(status), times=1)
-        page.reload()
-        ready(page)
-        assert page.locator("#legacy").is_visible()
-        assert not page.locator("#import").is_visible()
-    page.reload()
-    ready(page)
-    assert (
-        page.locator("#import").is_visible() and page.locator(".purchase").count() == 0
-    )
-
-    def local(owner):
-        return page.evaluate(
-            """async owner=>{
-            const {readLegacy} = await import(new URL("./dashboard/draft-storage.js",document.querySelector('script[type=module]').src));
-            const saved=await readLegacy(owner);
-            return saved?.files.size || 0;
-        }""",
-            owner,
-        )
 
     def lose_response(route):
         assert route.fetch().ok
         route.abort()
 
-    page.route("**/api/drafts/import", lose_response, times=1)
-    page.locator("#import").click()
-    page.locator("#retry").wait_for()
-    assert local("3") == 1
-    # A committed response is insufficient if the retrieved bytes differ.
-    page.route(
-        "**/api/drafts/*/files/*",
-        lambda route: route.fulfill(body=b"%PDF-wrong"),
-        times=1,
-    )
-    page.locator("#retry").click()
-    page.get_by_text("The draft could not be verified.", exact=False).wait_for()
-    assert local("3") == 1
-    page.get_by_role("button", name="Continue editing").click()
-    page.reload()
-    ready(page)
-    page.locator("#import").click()
-    page.wait_for_function(
-        "document.querySelector('#draft-status').textContent.startsWith('Imported')"
-    )
-    assert local("3") == 0 and local("4") == 1
-    assert page.locator(".purchase").count() == 2
-    assert "Saved shop 3" in page.locator("#purchases").inner_text()
-    assert "Saved shop 4" not in page.content()
-    card = receipt(page, 1)
-    card.locator("summary").click()
-    assert card.locator(".saved-file a").first.inner_text() == "local.pdf"
+    card = add(page)
+    attach(card, name="local.pdf")
+    saved(page)
     select_file(card, data=b"bad header")
     page.locator("#retry").click()
     ready(page)
@@ -424,7 +367,6 @@ def test_local_import_lost_responses_and_upload_recovery(browser, app_origin):
     ready(page)
     card.locator("summary").click()
     assert card.locator("[data-field=usage]").input_value() == "Still here"
-    assert receipt(page, 2).locator("[data-field=price]").input_value() == "4.12345678"
     page.once("dialog", lambda dialog: dialog.accept())
     page.locator("#discard").click()
     page.locator("#empty").wait_for()
@@ -462,14 +404,10 @@ def test_local_import_lost_responses_and_upload_recovery(browser, app_origin):
     page.context.close()
 
 
-def test_currency_precision_and_upload_rejection_without_indexeddb(
-    other_member, app_origin
-):
+def test_currency_precision_and_upload_rejection(other_member, app_origin):
     page = other_member
-    page.add_init_script("Object.defineProperty(window,'indexedDB',{value:undefined})")
     page.goto(app_origin + "/dashboard")
     ready(page)
-    assert "Unable to check" in page.locator("#legacy-info").inner_text()
     card = add(page)
     details(card, "Precision", "0", usd=True)
 

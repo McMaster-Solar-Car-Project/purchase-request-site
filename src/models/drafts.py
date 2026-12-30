@@ -66,11 +66,6 @@ class NewDraft(Fields):
         return self
 
 
-class ImportDraft(NewDraft):
-    owner_id: int
-    files: list[FileSpec] = Field(max_length=MAX_FORMS * 2)
-
-
 class Review(Fields):
     token: str = Field(pattern=r"^[0-9a-f]{64}$")
 

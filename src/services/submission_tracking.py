@@ -1,14 +1,12 @@
-"""Read owner-scoped receipts, including the pre-queue ledger."""
+"""Read owner-scoped receipts and verify the purchase workbook."""
 
 import re
-from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.core.business_time import stored_utc
 from src.core.settings import get_settings
 from src.db.models import Document, DraftSubmission, Reimbursement
 
@@ -49,24 +47,7 @@ def verified_report(doc: Document | None) -> bytes | None:
         return None
 
 
-def submission_status(db: Session, user_id: int, draft_id: str) -> dict:
-    batch = accepted_batch(db, user_id, draft_id)
-    if batch:
-        return {
-            "user_id": user_id,
-            "accepted": True,
-            "reference": batch.reference,
-            "status": batch.status,
-            "accepted_at": stored_utc(batch.accepted_at).isoformat(),
-        }
-    receipt = db.get(DraftSubmission, (user_id, draft_id))
-    if receipt is None:
-        return {"user_id": user_id, "status": "not_submitted", "stale": False}
-    updated_at = stored_utc(receipt.updated_at)
-    return {
-        "user_id": user_id,
-        "status": receipt.status,
-        "updated_at": updated_at.isoformat(),
-        "stale": receipt.status == "processing"
-        and datetime.now(UTC) - updated_at >= timedelta(minutes=15),
-    }
+def previously_submitted(db: Session, user_id: int, key: str) -> bool:
+    """A previous or uncertain delivery must never be sent a second time."""
+    receipt = db.get(DraftSubmission, (user_id, key))
+    return receipt is not None and receipt.status != "rejected"
