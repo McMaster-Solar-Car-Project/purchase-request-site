@@ -22,6 +22,7 @@ from import_members import provision
 assert os.environ['DATABASE_URL']=='postgresql://postgres@postgres/postgres'
 api=firebase()
 assert api.emulated and os.environ["FIREBASE_PROJECT_ID"] == "demo-purchase"
+api.create_user(uid="disabled",email="user6@example.org",password="LocalOnly123!",disabled=True)
 for i in range(6):
     uid=f'purchase:{i}' if i in range(1,5) else f'other_{i}'
     api.create_user(uid=uid,email=f'user{i}@example.org',password='LocalOnly123!',email_verified=True)
@@ -228,6 +229,8 @@ def test_sign_in_feedback_and_retry(browser, app_origin, mobile, number):
 def test_firebase_approval_and_settings(browser, app_origin):
     page = new_page(browser, app_origin, True)
     try:
+        sign_in(page, app_origin, 6)
+        page.get_by_text("Sign-in is disabled. Contact the club for help.").wait_for()
         sign_in(page, app_origin, 0)
         page.get_by_text("This account needs club approval", exact=False).wait_for()
         assert page.request.get(app_origin + "/api/drafts/current").status == 401

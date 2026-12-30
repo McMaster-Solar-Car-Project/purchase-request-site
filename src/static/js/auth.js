@@ -66,7 +66,7 @@ reset.onclick = async () => {
             await sendPasswordResetEmail(auth, email.value.trim());
         }
     } catch (error) {
-        if (error.code !== "auth/user-not-found") {
+        if (!["auth/user-not-found", "auth/user-disabled"].includes(error.code)) {
             status.textContent = failure(error);
             return;
         }
@@ -127,7 +127,9 @@ form.onsubmit = async event => {
             status.textContent = "Sign-in unavailable. Please try again.";
         }
     } catch (error) {
-        if ([
+        if (error.code === "auth/user-disabled") {
+            status.textContent = "Sign-in is disabled. Contact the club for help.";
+        } else if ([
             "auth/invalid-credential",
             "auth/invalid-login-credentials",
             "auth/wrong-password",
