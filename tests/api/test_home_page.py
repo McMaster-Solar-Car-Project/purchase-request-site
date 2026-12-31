@@ -18,12 +18,6 @@ def test_home_page_renders_main_menu(signed_in_client) -> None:
     assert "Your profile is incomplete" not in response.text
 
 
-def test_home_page_renders_profile_update_success(signed_in_client) -> None:
-    response = signed_in_client.get("/home?updated=true")
-    assert response.status_code == 200
-    assert "Profile saved." in response.text
-
-
 def test_home_page_warns_when_profile_is_incomplete(site, signed_in_client) -> None:
     _, sessions = site
     with sessions() as db:

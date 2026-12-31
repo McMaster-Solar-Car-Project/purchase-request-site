@@ -10,7 +10,6 @@ from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
 from src.core.assets import STATIC_ASSET_PREFIX
-from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
 from src.db.schema import get_db
 from src.services import accounts
 
@@ -45,13 +44,7 @@ async def require_csrf(request: Request):
             raise HTTPException(403)
         yield
         return
-    # Parse multipart only once. Allow the draft ID, owner and CSRF field even
-    # when every item, invoice and proof-of-payment slot is filled.
-    batch = get_settings().is_testing and request.url.path == "/submit-all-requests"
-    async with request.form(
-        max_files=MAX_FORMS * 2 if batch else 2,
-        max_fields=MAX_FORMS * (MAX_ITEMS_PER_FORM * 5 + 10) + 3 if batch else 20,
-    ) as form:
+    async with request.form(max_files=2, max_fields=20) as form:
         values = form.getlist("csrf_token")
         if (
             len(values) != 1

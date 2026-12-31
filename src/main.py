@@ -21,7 +21,6 @@ from src.db.schema import check_database
 from src.routers.admin import router as admin_router
 from src.routers.auth import router as auth_router
 from src.routers.dashboard import router as dashboard_router
-from src.routers.dashboard import submit_all_requests
 from src.routers.download import router as download_router
 from src.routers.drafts import router as drafts_router
 from src.routers.home import router as home_router
@@ -194,11 +193,6 @@ def create_app() -> FastAPI:
     application.include_router(admin_router)
     application.include_router(home_router)
     application.include_router(dashboard_router)
-    if settings.is_testing:
-        # Exercise multipart limits and sparse receipt slots in the test harness.
-        application.add_api_route(
-            "/submit-all-requests", submit_all_requests, methods=["POST"]
-        )
     application.include_router(drafts_router)
     application.include_router(profile_router)
     application.include_router(success_router)

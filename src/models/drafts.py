@@ -9,8 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from src.core.business_time import business_time
 from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
 from src.db.models import ClaimDraft
-from src.models.submissions import Invoice
-from src.services.invoice_forms import CAD_FEES, SubmissionError, check_amounts
+from src.models.submissions import Invoice, SubmissionError, check_amounts
+
+CAD_FEES = ("discount_amount", "hst_gst_amount", "shipping_amount")
 
 type Evidence = Literal["receipt", "proof"]
 type Value = Annotated[str, Field(max_length=128, pattern=r"^[^\x00]*$")]
@@ -70,18 +71,6 @@ class Review(Fields):
     token: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-def numbered_fields(purchase: dict, number: int) -> dict[str, str]:
-    fields = {
-        f"{key}_{number}": value
-        for key, value in purchase.items()
-        if key not in {"items", "id"}
-    }
-    for pos, item in enumerate(purchase["items"], 1):
-        for field in ("name", "usage", "quantity", "price"):
-            fields[f"item_{field}_{number}_{pos}"] = item[field]
-    return fields
-
-
 def money(amount: Decimal) -> str:
     # Item subtotals and previously accepted claims may include fractional cents.
     return (
@@ -91,7 +80,9 @@ def money(amount: Decimal) -> str:
     )
 
 
-def preview(purchase: dict, files: set[str]) -> tuple[dict, Decimal]:
+def preview(
+    purchase: dict, files: set[str], number: int
+) -> tuple[dict, Invoice | None]:
     errors: dict[str, str] = {}
     usd = purchase["currency"] == "USD"
     for kind in ["receipt", "proof"] if usd else ["receipt"]:
@@ -127,11 +118,11 @@ def preview(purchase: dict, files: set[str]) -> tuple[dict, Decimal]:
         else {field: purchase[field] for field in CAD_FEES}
     )
     result = {"errors": errors, "amount": None, "subtotal": None}
-    total = Decimal(0)
+    calculated = None
     try:
         invoice = Invoice.model_validate(
             {
-                "form_number": 1,
+                "form_number": number,
                 "vendor_name": purchase["vendor_name"].strip() or "—",
                 "purchase_date": purchase["purchase_date"] or business_time().date(),
                 "is_usd": usd,
@@ -146,8 +137,11 @@ def preview(purchase: dict, files: set[str]) -> tuple[dict, Decimal]:
             or k == "total_cad_amount"
             for k in errors
         ):
-            total = invoice.total_cad_amount
-            result.update(amount=money(total), subtotal=money(invoice.subtotal_amount))
+            calculated = invoice
+            result.update(
+                amount=money(invoice.total_cad_amount),
+                subtotal=money(invoice.subtotal_amount),
+            )
     except ValidationError as exc:
         for issue in exc.errors():
             path = issue["loc"]
@@ -180,23 +174,27 @@ def preview(purchase: dict, files: set[str]) -> tuple[dict, Decimal]:
             )
     except InvalidOperation:
         errors[f"{purchase['items'][0]['id']}.quantity"] = "Check this quantity."
-    return result, total
+    return result, calculated
 
 
-def snapshot(draft: ClaimDraft | None) -> dict:
+def _assess(draft: ClaimDraft | None) -> tuple[dict, list[Invoice]]:
+    invoices = []
     minimum = get_settings().minimum_total_cad_amount
     total = Decimal(0)
     previews = {}
     if draft:
-        for invoice in draft.invoices:
+        for number, invoice in enumerate(draft.invoices, 1):
             evidence = {
                 doc["kind"]
                 for doc in draft.attachments
                 if doc["invoice_id"] == invoice["id"]
             }
-            summary, amount = preview(invoice, evidence)
+            summary, calculated = preview(invoice, evidence, number)
             previews[invoice["id"]] = summary
-            total += amount
+            if calculated is not None:
+                total += calculated.total_cad_amount
+                if not summary["errors"]:
+                    invoices.append(calculated)
     remaining = max(Decimal(0), minimum - total)
     return {
         "id": draft.id if draft else None,
@@ -207,7 +205,21 @@ def snapshot(draft: ClaimDraft | None) -> dict:
         "total": money(total),
         "remaining": money(remaining),
         "minimum": money(minimum),
-        "ready": bool(previews)
-        and not remaining
-        and all(not p["errors"] for p in previews.values()),
-    }
+        "ready": bool(previews) and not remaining and len(invoices) == len(previews),
+    }, invoices
+
+
+def snapshot(draft: ClaimDraft | None) -> dict:
+    return _assess(draft)[0]
+
+
+def validated_claim(draft: ClaimDraft) -> tuple[dict, list[Invoice]]:
+    """Return only complete invoices, in the same order used for the preview."""
+    NewDraft.model_validate({"id": draft.id, "invoices": draft.invoices})
+    summary, invoices = _assess(draft)
+    if not summary["ready"]:
+        raise SubmissionError(
+            "incomplete",
+            "Complete each receipt and reach the minimum before reviewing.",
+        )
+    return summary, invoices

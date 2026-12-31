@@ -15,7 +15,10 @@ def test_edit_profile_save_redirects_to_home(signed_in_client) -> None:
     response = signed_in_client.post("/edit-profile", data=DETAILS)
     assert response.status_code == 303
     assert response.headers["location"] == "/home?updated=true"
-    home = signed_in_client.get(response.headers["location"]).text
+    result = signed_in_client.get(response.headers["location"])
+    assert result.status_code == 200
+    home = result.text
+    assert "Profile saved." in home
     assert "Signed in as user1@example.com" in home
     assert DETAILS["email"] not in home
     assert DETAILS["email"] in signed_in_client.get("/edit-profile").text

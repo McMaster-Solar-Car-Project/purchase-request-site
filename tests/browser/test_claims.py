@@ -26,7 +26,7 @@ with SessionLocal.begin() as db:
     db.add(User(id=6, name="Disabled", email="user6@example.org", personal_email="payments@example.org", login_email="user6@example.org", password_hash=encoded, team="Firmware", address="123 Test Street", enabled=False))
     db.add(User(id=5, name="", email="", personal_email="", login_email="user5@example.org", password_hash=encoded, team="", address="", enabled=True, role="admin"))
     db.add(User(id=77, name="Original", email="finance@example.org", personal_email="etransfer@example.org", login_email="user77@example.org", password_hash=None, address="123 Test Street", team="Test", enabled=True))
-    for i in range(1, 5):
+    for i in (1, 2, 3, 4, 7, 8):
         email = f'user{i}@example.org'
         db.add(User(id=i, name=f'Member {i}', email=email, personal_email='payments@example.org', login_email=email, password_hash=encoded, team='Firmware', address='123 Test Street', enabled=True,
             signature_data=b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yY6kAAAAASUVORK5CYII='),
@@ -217,7 +217,7 @@ def test_sign_in_feedback_and_retry(browser, app_origin, mobile, number):
         alert = page.get_by_role("alert")
         alert.wait_for()
         assert alert.inner_text() == "Incorrect email or password."
-        assert alert.evaluate("el => getComputedStyle(el).textAlign === 'center'")
+        playwright.expect(alert).to_have_css("text-align", "center")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         email = page.get_by_label("Sign-in email")
         password = page.get_by_label("Password", exact=True)
@@ -243,13 +243,16 @@ def test_local_auth_settings_and_admin_invite(browser, app_origin, sandbox):
         page.get_by_text("Your profile is incomplete", exact=False).wait_for()
         page.get_by_role("link", name="Admin dashboard").click()
         page.wait_for_url("**/admin/members")
+        initial_count = page.locator(".admin-member-row").count()
         addresses = ["invited@example.org"] + [
             f"invite{i}@example.org" for i in range(49)
         ]
         page.locator("#invite-emails").fill("\n".join(addresses))
         page.get_by_role("button", name="Send invitations").click()
         page.get_by_text("Queued 50 invitation emails.").wait_for()
-        assert page.locator(".admin-member-row").count() == 57
+        assert page.locator(".admin-member-row").count() == initial_count + len(
+            addresses
+        )
         assert "/set-password?token=" not in page.content()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         sandbox[1](addresses[-1])
@@ -525,6 +528,104 @@ def test_stale_tab_review_and_previous_report(
     assert ref not in outsider.content()
     assert outsider.request.get(f"{app_origin}/submissions/{ref}/report").status == 404
     for page in (phone, laptop):
+        page.context.close()
+
+
+def test_committed_draft_writes_with_lost_responses(browser, app_origin):
+    page = device(browser, app_origin, 7, mobile=True)
+    current = app_origin + "/api/drafts/current"
+    writes = []
+    page.on(
+        "request", lambda req: writes.append(req.url) if req.method != "GET" else None
+    )
+
+    def lose(route):
+        assert route.fetch().ok
+        route.abort()
+
+    def confirm(pattern, action):
+        page.route(pattern, lose, times=1)
+        action()
+        page.locator("#retry").wait_for()
+        before = page.request.get(current).json()
+        count = len(writes)
+        page.locator("#retry").click()
+        saved(page)
+        assert len(writes) == count
+        assert page.request.get(current).json() == before
+        return before
+
+    try:
+        confirm("**/api/drafts", page.locator("#add").click)
+        card = receipt(page, 1)
+        vendor = card.locator("[data-field=vendor_name]")
+        draft = confirm("**/invoices/*", lambda: vendor.fill("New vendor"))
+        assert draft["invoices"][0]["vendor_name"] == "New vendor"
+        draft = confirm("**/attachments/receipt", lambda: select_file(card))
+        assert card.locator(".saved-file a").first.inner_text() == "photo.pdf"
+        assert len(draft["attachments"]) == 1
+        replacement = confirm(
+            "**/attachments/receipt", lambda: select_file(card, data=b"%PDF-replaced")
+        )
+        assert replacement["attachments"][0]["id"] != draft["attachments"][0]["id"]
+        page.once("dialog", lambda dialog: dialog.accept())
+        confirm(
+            "**/attachments/receipt",
+            card.locator("[data-action=remove-file]").first.click,
+        )
+        assert not card.locator(".saved-file a").first.is_visible()
+        confirm("**/items", card.locator("[data-action=add-line]").click)
+        assert card.locator(".purchase-line").count() == 2
+        page.once("dialog", lambda dialog: dialog.accept())
+        confirm("**/items/*", card.locator("[data-action=remove-line]").last.click)
+        assert card.locator(".purchase-line").count() == 1
+        confirm("**/invoices", page.locator("#add").click)
+        page.once("dialog", lambda dialog: dialog.accept())
+        confirm("**/invoices/*", receipt(page, 2).locator("[data-action=remove]").click)
+        assert page.locator(".purchase").count() == 1
+    finally:
+        page.context.close()
+
+
+def test_lost_response_keeps_new_typing_and_detects_a_real_conflict(
+    browser, app_origin
+):
+    page = device(browser, app_origin, 8)
+    try:
+        card = add(page)
+        vendor = card.locator("[data-field=vendor_name]")
+
+        def lose(route):
+            assert route.fetch().ok
+            vendor.fill("Newer edit")
+            route.abort()
+
+        page.route("**/invoices/*", lose, times=1)
+        vendor.fill("First edit")
+        page.locator("#retry").click()
+        saved(page)
+        current = app_origin + "/api/drafts/current"
+        draft = page.request.get(current).json()
+        assert draft["invoices"][0]["vendor_name"] == "Newer edit"
+        assert draft["revision"] == 3
+        page.route("**/invoices/*", lambda route: route.abort(), times=1)
+        vendor.fill("Unsaved here")
+        page.locator("#retry").wait_for()
+        other = device(browser, app_origin, 8)
+        try:
+            other.locator("summary").click()
+            other.locator("[data-field=vendor_name]").fill("Other device")
+            saved(other)
+        finally:
+            other.context.close()
+        page.locator("#retry").click()
+        page.locator("#latest").wait_for()
+        assert vendor.input_value() == "Unsaved here"
+        assert (
+            page.request.get(current).json()["invoices"][0]["vendor_name"]
+            == "Other device"
+        )
+    finally:
         page.context.close()
 
 

@@ -6,86 +6,48 @@ import json
 import os
 import re
 import shutil
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from starlette.datastructures import FormData, UploadFile
 
 from src.core.settings import Settings, get_settings
 from src.data_processing import create_expense_report, create_purchase_request
 from src.db.models import ClaimDraft, Document, Receipt, ReceiptItem, Reimbursement
 from src.db.schema import SessionLocal, User
+from src.models.drafts import validated_claim
+from src.models.submissions import Invoice, SubmissionError
 from src.models.user_info import SubmissionUserInfo
 from src.models.user_service import (
     is_user_profile_complete,
     save_signature_to_file,
     save_void_cheque_to_file,
 )
-from src.services.invoice_forms import InvoiceForm, SubmissionError, parse_invoices
+from src.services.draft_files import (
+    UploadBudget,
+    _lock_reference,
+    _sync_directory,
+    _volume_lock,
+    checksum,
+    verified_file,
+)
 from src.services.submission_tracking import (
     accepted_batch,
     batch_folder,
     previously_submitted,
 )
 
-UPLOAD_CHUNK_BYTES = 1024 * 1024
 REVIEW_POLICY = "round-final-cad-per-receipt-half-up"
-DOCUMENT_UPLOAD_TYPES = {
-    ".pdf": ("application/pdf", (b"%PDF-",)),
-    ".png": ("image/png", (b"\x89PNG\r\n\x1a\n",)),
-    ".jpg": ("image/jpeg", (b"\xff\xd8\xff",)),
-    ".jpeg": ("image/jpeg", (b"\xff\xd8\xff",)),
-    ".gif": ("image/gif", (b"GIF87a", b"GIF89a")),
-}
 
 
 def _safe_filename_component(value: str) -> str:
     # Leave space for the invoice number and extension even for long vendor names.
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._")
     return cleaned[:120] or "file"
-
-
-@dataclass
-class UploadBudget:
-    max_file_bytes: int
-    remaining_bytes: int
-
-    def save(self, upload: UploadFile, folder: Path, stem: str) -> Path:
-        suffix = Path(upload.filename or "").suffix.lower()
-        file_type = DOCUMENT_UPLOAD_TYPES.get(suffix)
-        if not file_type or (upload.content_type or "").lower() != file_type[0]:
-            raise SubmissionError(
-                "invalid_file", f"Unsupported document type for {stem}"
-            )
-
-        destination = folder / f"{stem}{suffix}"
-        if destination.resolve().parent != folder:
-            raise ValueError("Invalid document path")
-        size = 0
-        with destination.open("xb") as output:
-            while chunk := upload.file.read(UPLOAD_CHUNK_BYTES):
-                size += len(chunk)
-                self.remaining_bytes -= len(chunk)
-                if size > self.max_file_bytes:
-                    raise SubmissionError(
-                        "file_too_large", f"{stem} exceeds the file limit"
-                    )
-                if self.remaining_bytes < 0:
-                    raise SubmissionError(
-                        "batch_too_large", "Uploads exceed the batch limit"
-                    )
-                output.write(chunk)
-        with destination.open("rb") as saved:
-            if not saved.read(8).startswith(file_type[1]):
-                raise SubmissionError("invalid_file", f"Invalid file header for {stem}")
-        return destination
 
 
 def _build_submission_user_info(user: User) -> SubmissionUserInfo:
@@ -105,13 +67,12 @@ class Acceptance:
     created: bool = False
 
 
+class DraftNotFoundError(Exception):
+    """No draft with that ID belongs to this member."""
+
+
 class SubmissionConflictError(Exception):
     """This key already identifies different reviewed content."""
-
-
-def checksum(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _document(path: Path, ref: str, kind: str, number: int | None = None) -> Document:
@@ -126,25 +87,36 @@ def _document(path: Path, ref: str, kind: str, number: int | None = None) -> Doc
 
 
 def _stage_uploads(
-    forms: list[InvoiceForm], ref: str, folder: Path, settings: Settings
+    draft: ClaimDraft,
+    invoices: list[Invoice],
+    ref: str,
+    folder: Path,
+    settings: Settings,
 ) -> list[Document]:
     budget = UploadBudget(
         settings.max_upload_file_bytes, settings.max_submission_upload_bytes
     )
+    files = {(doc["invoice_id"], doc["kind"]): doc for doc in draft.attachments}
     documents = []
-    for form in forms:
-        number = form.number
-        vendor = _safe_filename_component(form.invoice.vendor_name)
-        path = budget.save(form.receipt, folder, f"{number}_{vendor}")
-        documents.append(_document(path, ref, "receipt", number))
-        if form.proof:
-            path = budget.save(form.proof, folder, f"proof_of_payment_{number}")
-            documents.append(_document(path, ref, "proof", number))
+    for purchase, invoice in zip(draft.invoices, invoices, strict=True):
+        number = invoice.form_number
+        vendor = _safe_filename_component(invoice.vendor_name)
+        stems = {"receipt": f"{number}_{vendor}"}
+        if invoice.is_usd:
+            stems["proof"] = f"proof_of_payment_{number}"
+        for kind, stem in stems.items():
+            source = files[purchase["id"], kind]
+            with verified_file(draft, source).open("rb") as stream:
+                path = budget.save(stream, source["name"], source["type"], folder, stem)
+            doc = _document(path, ref, kind, number)
+            if doc.sha256 != source["sha256"] or doc.size != source["size"]:
+                raise SubmissionError("missing_attachment", "Check the saved file.")
+            documents.append(doc)
     return documents
 
 
 def _freeze_reports(
-    forms: list[InvoiceForm],
+    invoices: list[Invoice],
     user: User,
     profile: SubmissionUserInfo,
     ref: str,
@@ -159,9 +131,6 @@ def _freeze_reports(
         raise SubmissionError(
             "profile_documents_failed", "Could not stage profile documents"
         )
-    invoices = [
-        form.invoice.model_copy(update={"form_number": form.number}) for form in forms
-    ]
     filename = create_purchase_request(
         profile, invoices, str(folder), accepted_at=instant
     )
@@ -180,41 +149,13 @@ def _freeze_reports(
     ]
 
 
-def _fingerprint(forms: list[InvoiceForm], uploads: list[Document]) -> str:
+def _fingerprint(invoices: list[Invoice], uploads: list[Document]) -> str:
     # Exclude the mutable profile, credentials, CSRF, and generated workbooks.
     payload = [
-        [f.invoice.model_dump(mode="json") for f in forms],
+        [invoice.model_dump(mode="json") for invoice in invoices],
         [(d.filename, d.sha256) for d in uploads],
     ]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-
-
-def _sync_directory(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def _lock_reference(db: Session, ref: str) -> None:
-    # A disconnected COMMIT can still be in flight when the process lock is lost.
-    if db.get_bind().dialect.name == "postgresql":
-        db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:ref, 0))"),
-            {"ref": ref},
-        )
-
-
-@contextmanager
-def _volume_lock(root: Path, mode: int):
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(fd, mode)
-        yield
-    finally:
-        os.close(fd)
 
 
 def clean_orphans(*, apply: bool = False) -> list[str]:
@@ -242,7 +183,7 @@ def clean_orphans(*, apply: bool = False) -> list[str]:
 def _publish(
     db: Session,
     batch: Reimbursement,
-    forms: list[InvoiceForm],
+    invoices: list[Invoice],
     documents: list[Document],
 ) -> None:
     ref = batch.reference
@@ -250,9 +191,8 @@ def _publish(
     db.add(batch)
     db.flush()
     db.add_all(documents)
-    for form in forms:
-        number = form.number
-        invoice = form.invoice
+    for invoice in invoices:
+        number = invoice.form_number
         db.add(
             Receipt(
                 reference=ref,
@@ -262,9 +202,9 @@ def _publish(
             )
         )
     db.flush()
-    for form in forms:
-        number = form.number
-        for pos, item in enumerate(form.invoice.items, 1):
+    for invoice in invoices:
+        number = invoice.form_number
+        for pos, item in enumerate(invoice.items, 1):
             db.add(
                 ReceiptItem(
                     reference=ref, number=number, position=pos, **item.model_dump()
@@ -295,7 +235,7 @@ def review_stamp(user: User, draft: ClaimDraft) -> str:
 
 
 def _close_review(
-    db: Session, owner: int, key: str, token: str | None, snapshot: User
+    db: Session, owner: int, key: str, token: str, snapshot: User
 ) -> None:
     # Recheck for edits made while the workbook was being prepared.
     member = db.get(User, owner, with_for_update=True)
@@ -306,8 +246,6 @@ def _close_review(
     ):
         raise SubmissionConflictError
     draft = db.get(ClaimDraft, (owner, key), with_for_update=True)
-    if draft is None and token is None and get_settings().is_testing:
-        return
     if (
         not draft
         or draft.state != "active"
@@ -324,23 +262,28 @@ def _close_review(
 
 
 def accept_submission(
-    user_id: int, key: UUID, data: FormData, *, review_token: str | None = None
+    user_id: int, key: UUID, revision: int, *, review_token: str
 ) -> Acceptance:
-    """Validate a reviewed dashboard payload and return its durable receipt."""
-    key_text = str(UUID(str(key)))
-    settings = get_settings()
-    if not review_token and not settings.is_testing:
+    """Accept only the saved revision that the member reviewed."""
+    if not review_token:
         raise SubmissionConflictError
+    key_text = str(key)
+    settings = get_settings()
     with SessionLocal() as db:
+        draft = db.get(ClaimDraft, (user_id, key_text))
+        if not draft:
+            raise DraftNotFoundError
+        if draft.revision != revision or draft.review_hash != review_token:
+            raise SubmissionConflictError
         existing = accepted_batch(db, user_id, key_text)
-        if not existing and (
-            previously_submitted(db, user_id, key_text)
-            or (review_token is None and db.get(ClaimDraft, (user_id, key_text)))
-        ):
+        if existing and draft.state == "submitted":
+            return Acceptance(existing.status, existing.reference)
+        if draft.state != "active" or previously_submitted(db, user_id, key_text):
             raise SubmissionConflictError
         user = db.get(User, user_id)
-        if not user or not user.enabled:
-            raise SubmissionError("user_not_found", "Account unavailable")
+        if not user or not user.enabled or review_stamp(user, draft) != review_token:
+            raise SubmissionConflictError
+    _, invoices = validated_claim(draft)
     ref = str(uuid4())
     root = settings.sessions_root.resolve()
     folder = batch_folder(root, ref)
@@ -348,16 +291,8 @@ def accept_submission(
         folder.mkdir(mode=0o700)
         keep = False
         try:
-            try:
-                forms = parse_invoices(
-                    data, Decimal(0) if existing else settings.minimum_total_cad_amount
-                )
-                documents = _stage_uploads(forms, ref, folder, settings)
-            except SubmissionError as exc:
-                if existing:
-                    raise SubmissionConflictError from exc
-                raise
-            digest = _fingerprint(forms, documents)
+            documents = _stage_uploads(draft, invoices, ref, folder, settings)
+            digest = _fingerprint(invoices, documents)
             if existing:
                 return _replay(existing, digest)
             if not is_user_profile_complete(user):
@@ -366,7 +301,7 @@ def accept_submission(
                 )
             profile = _build_submission_user_info(user)
             now = datetime.now(UTC)
-            documents.extend(_freeze_reports(forms, user, profile, ref, folder, now))
+            documents.extend(_freeze_reports(invoices, user, profile, ref, folder, now))
             for doc in documents:
                 with (folder / doc.filename).open("rb") as stream:
                     os.fsync(stream.fileno())
@@ -380,7 +315,7 @@ def accept_submission(
                 accepted_at=now,
                 available_at=now,
                 profile=profile.model_dump(mode="json"),
-                total_cad=sum((f.invoice.total_cad_amount for f in forms), Decimal(0)),
+                total_cad=sum((i.total_cad_amount for i in invoices), Decimal(0)),
                 drive_parent=settings.google_drive_parent_folder_id,
                 sheet_id=settings.google_sheet_id,
                 sheet_tab=settings.sheet_tab_name,
@@ -388,7 +323,7 @@ def accept_submission(
             with SessionLocal() as db:
                 try:
                     _close_review(db, user_id, key_text, review_token, user)
-                    _publish(db, batch, forms, documents)
+                    _publish(db, batch, invoices, documents)
                 except (IntegrityError, SubmissionConflictError):
                     # A concurrent request may have closed this review while
                     # this request was preparing its own copy of the reports.

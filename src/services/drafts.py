@@ -12,9 +12,8 @@ from starlette.datastructures import UploadFile
 from src.db.models import ClaimDraft, User
 from src.models.drafts import FileSpec, NewDraft, snapshot
 from src.models.user_service import is_user_profile_complete
-from src.services.draft_files import stage
+from src.services.draft_files import _lock_reference, stage
 from src.services.submission_tracking import accepted_batch, previously_submitted
-from src.services.submission_workflow import _lock_reference
 
 CONFLICT = "This draft changed. Check the saved version before continuing."
 

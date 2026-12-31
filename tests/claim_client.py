@@ -1,0 +1,68 @@
+"""Exercise the same draft, upload, review and submission endpoints as the browser."""
+
+import hashlib
+from uuid import uuid4
+
+BASE = "/api/drafts"
+
+
+def headers(revision=1):
+    return {"X-CSRF-Token": "test-csrf", "If-Match": str(revision)}
+
+
+def item(row=1, **fields):
+    return {
+        "id": str(uuid4()),
+        "name": f"Item {row}",
+        "usage": "Power",
+        "quantity": "1",
+        "price": "100.00",
+        **fields,
+    }
+
+
+def invoice(**fields):
+    return {
+        "id": str(uuid4()),
+        "vendor_name": "Amazon",
+        "purchase_date": "2024-01-15",
+        "items": [item()],
+        **fields,
+    }
+
+
+def review_draft(client, *invoices, key=None, files=None):
+    key = key or str(uuid4())
+    result = client.post(
+        BASE, json={"id": key, "invoices": invoices}, headers=headers(0)
+    )
+    if result.status_code != 200:
+        return result
+    path = f"{BASE}/{key}"
+    for purchase in invoices:
+        evidence = files
+        if evidence is None:
+            evidence = {"receipt": b"%PDF-one"}
+            if purchase.get("currency") == "USD":
+                evidence["proof"] = b"%PDF-two"
+        for kind, data in evidence.items():
+            result = client.put(
+                f"{path}/invoices/{purchase['id']}/attachments/{kind}",
+                headers=headers(result.json()["revision"]),
+                data={
+                    "size": str(len(data)),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                },
+                files={"file": (kind + ".pdf", data, "application/pdf")},
+            )
+            if result.status_code != 200:
+                return result
+    return client.post(path + "/review", headers=headers(result.json()["revision"]))
+
+
+def submit_review(client, review):
+    return client.post(
+        f"{BASE}/{review['id']}/submit",
+        headers=headers(review["revision"]),
+        json={"token": review["token"]},
+    )
