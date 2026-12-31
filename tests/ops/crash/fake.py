@@ -5,15 +5,16 @@ import json
 import re
 import sys
 import time
-from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
 from google.auth.credentials import AnonymousCredentials
+from requests.adapters import HTTPAdapter
 
-from src.services.finance import Finance, GoogleHttp, WriteConnection
+from src.services.finance import Finance
+from src.services.google_http import google_session
 
 FAKE = "http://fake:8181"
 state: dict = {
@@ -107,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
                 int(self.headers["X-Upload-Content-Length"]),
             )
             self.send_response(200)
-            self.send_header("Location", FAKE + session)
+            self.send_header("Location", "https://www.googleapis.com" + session)
             self.end_headers()
             return
         assert path.path == "/drive/v3/files"
@@ -128,24 +129,23 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(entry)
 
 
-class LocalConnection(WriteConnection):
-    # Same replay guard, plain HTTP inside the isolated Compose network.
-    connect = HTTPConnection.connect
-
-
-class LocalHttp(GoogleHttp):
-    write_connection = LocalConnection
-
-    def request(self, uri, method="GET", *args, **kwargs):
-        path = urlsplit(uri)
-        local = path._replace(scheme="http", netloc="fake:8181").geturl()
+class LocalAdapter(HTTPAdapter):
+    def send(self, request, *args, **kwargs):
+        path = urlsplit(request.url)
+        request.url = path._replace(scheme="http", netloc="fake:8181").geturl()
         try:
-            return super().request(local, method, *args, **kwargs)
-        except ConnectionError:
-            if method == "POST" and path.path.endswith(":append"):
+            return super().send(request, *args, **kwargs)
+        except requests.ConnectionError:
+            if request.method == "POST" and path.path.endswith(":append"):
                 requests.post(FAKE + "/dropped", timeout=3).raise_for_status()
                 Event().wait(120)  # Test harness sends SIGKILL in this window.
             raise
+
+
+def local_finance():
+    http = google_session(AnonymousCredentials())
+    http.mount("https://", LocalAdapter())
+    return Finance(http)
 
 
 if __name__ == "__main__":
@@ -155,8 +155,8 @@ if __name__ == "__main__":
     elif mode == "worker":
         from src.worker import run
 
-        run(Finance(LocalHttp(AnonymousCredentials())))
+        run(local_finance())
     elif mode == "admin":
         from src.delivery_admin import main
 
-        main(Finance(LocalHttp(AnonymousCredentials())))
+        main(local_finance())

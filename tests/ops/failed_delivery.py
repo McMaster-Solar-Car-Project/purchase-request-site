@@ -9,23 +9,23 @@ from uuid import uuid4
 
 from starlette.datastructures import Headers, UploadFile
 
-from src.db.schema import SessionLocal, User
+from src.db.schema import Member, SessionLocal
 from src.models.drafts import DraftContents, FileSpec
-from src.services import drafts, submission_workflow
-from src.services.delivery import claim, deliver
+from src.services import claim_workflow, drafts
+from src.services.delivery import acquire_lease, deliver
 
 
 def reviewed(sessions, owner=1, vendor="Vendor"):
-    key, invoice = uuid4(), uuid4()
+    key, receipt = uuid4(), uuid4()
     content = b"%PDF-file"
     body = DraftContents.model_validate(
         {
-            "invoices": [
+            "receipts": [
                 {
-                    "id": invoice,
+                    "id": receipt,
                     "vendor_name": vendor,
                     "purchase_date": "2024-01-01",
-                    "items": [
+                    "line_items": [
                         {
                             "id": uuid4(),
                             "name": "Cable",
@@ -38,7 +38,7 @@ def reviewed(sessions, owner=1, vendor="Vendor"):
         }
     )
     spec = FileSpec(
-        invoice_id=invoice,
+        receipt_id=receipt,
         kind="receipt",
         size=len(content),
         sha256=hashlib.sha256(content).hexdigest(),
@@ -53,7 +53,7 @@ def reviewed(sessions, owner=1, vendor="Vendor"):
         drafts.save(session, drafts.Write(owner, str(key), 1, str(uuid4())), spec, file)
     with sessions.begin() as session:
         review = drafts.locked(session, owner, str(key), 2)
-        token = submission_workflow.review_stamp(session.get_one(User, owner), review)
+        token = claim_workflow.review_stamp(session.get_one(Member, owner), review)
         review.review_hash = token
 
     return key, token
@@ -68,10 +68,10 @@ if __name__ == "__main__":
 
     email = "synthetic@example.com"
     with SessionLocal.begin() as db:
-        user = User(
+        user = Member(
             name="Smoke Test",
-            email=email,
-            personal_email=email,
+            contact_email=email,
+            etransfer_email=email,
             team="Software",
             address="123 Test Street",
             enabled=True,
@@ -83,12 +83,12 @@ if __name__ == "__main__":
         )
         db.add(user)
         db.flush()
-        user_id = user.id
+        member_id = user.id
 
-    key, token = reviewed(SessionLocal, user_id, "Synthetic")
-    result = submission_workflow.accept_submission(user_id, key, 2, review_token=token)
+    key, token = reviewed(SessionLocal, member_id, "Synthetic")
+    result = claim_workflow.accept_claim(member_id, key, 2, review_token=token)
     assert result.status == "received"
-    job = claim()
+    job = acquire_lease()
     assert job and job.reference == result.reference
     offline = Mock()
     offline.lookup.side_effect = OSError

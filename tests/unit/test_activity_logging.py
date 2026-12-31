@@ -7,7 +7,7 @@ from sentry_sdk.transport import Transport
 from src.core.logging_utils import (
     configure_sentry,
     log_delivery_failure,
-    log_user_activity,
+    log_member_activity,
 )
 
 
@@ -32,8 +32,8 @@ def test_sentry_exports_only_allowed_activity_fields(monkeypatch):
             sentry_sdk.logger.info(
                 "Unrelated log", attributes={"account_email": "other@example.com"}
             )
-            log_user_activity("Login succeeded", "alice@example.com")
-            log_user_activity("Purchase request submitted", "bob@example.com")
+            log_member_activity("Login succeeded", "alice@example.com")
+            log_member_activity("Purchase request submitted", "bob@example.com")
             log_delivery_failure("ref", 1, "OSError", review=False)
             log_delivery_failure("ref", 2, "ReviewError", review=True)
         finally:

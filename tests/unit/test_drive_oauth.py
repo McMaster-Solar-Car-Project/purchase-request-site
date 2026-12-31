@@ -3,10 +3,9 @@
 import json
 from contextlib import closing
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
-import httplib2
 import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.auth.exceptions import RefreshError
@@ -14,6 +13,7 @@ from google.auth.exceptions import RefreshError
 from ops import authorize_google
 from src.models.google_auth import DRIVE_FILE_SCOPE, DriveGrant
 from src.services import finance
+from tests.google_http import mock_send, reply
 
 EMAIL = "club@example.org"
 CLIENT = {"client_id": "synthetic", "client_secret": "synthetic-secret"}
@@ -38,11 +38,8 @@ def test_local_consent_pins_account(tmp_path, monkeypatch, selected, capsys, pic
         )
     )
     monkeypatch.setattr(authorize_google.InstalledAppFlow, "run_local_server", consent)
-    api = MagicMock()
-    api.__enter__.return_value.about.return_value.get.return_value.execute.return_value = {
-        "user": {"emailAddress": selected}
-    }
-    monkeypatch.setattr(authorize_google, "build", Mock(return_value=api))
+    send = mock_send(monkeypatch)
+    send.side_effect = [reply(REFRESH), reply({"user": {"emailAddress": selected}})]
     with pytest.raises(SystemExit, match="different Google project"):
         authorize_google.authorize(client, "other", EMAIL)
     with pytest.raises(SystemExit, match="only available for Drive"):
@@ -83,15 +80,7 @@ def worker(monkeypatch):
         service.assert_called_once_with(
             {}, scopes=["https://www.googleapis.com/auth/spreadsheets"]
         )
-        send = Mock()
-        monkeypatch.setattr(remote.drive_http.http, "_conn_request", send)
-        yield remote, send
-
-
-def response(data, status=200):
-    return httplib2.Response(
-        {"status": str(status), "content-type": "application/json"}
-    ), json.dumps(data).encode()
+        yield remote, mock_send(monkeypatch)
 
 
 REFRESH = {
@@ -106,22 +95,25 @@ TARGET = finance.DriveEntry("root", "March")
 def test_autonomous_oauth_refresh_and_upload(worker):
     remote, send = worker
     send.side_effect = [
-        response(REFRESH),
-        response(ACCOUNT),
-        response(ROOT),
-        response({"files": []}),
-        response({"id": "month", "name": "March", "mimeType": finance.FOLDER_MIME}),
+        reply(REFRESH),
+        reply(ACCOUNT),
+        reply(ROOT),
+        reply({"files": []}),
+        reply({"id": "month", "name": "March", "mimeType": finance.FOLDER_MIME}),
     ]
     assert remote.lookup(TARGET) is None
     assert remote.write(TARGET, None) == "month"
-    assert [(c.args[2], urlsplit(c.args[1]).path) for c in send.call_args_list] == [
+    assert [
+        (c.args[0].method, urlsplit(c.args[0].url).path) for c in send.call_args_list
+    ] == [
         ("POST", "/token"),
         ("GET", "/drive/v3/about"),
         ("GET", "/drive/v3/files/root"),
         ("GET", "/drive/v3/files"),
         ("POST", "/drive/v3/files"),
     ]
-    body = send.call_args_list[0].args[3]
+    body = send.call_args_list[0].args[0].body
+    assert send.call_args.args[0].headers["Authorization"] == "Bearer synthetic-access"
     fields = parse_qs(body.decode() if isinstance(body, bytes) else body)
     assert fields["grant_type"] == ["refresh_token"]
     assert fields["scope"] == [DRIVE_FILE_SCOPE]
@@ -129,7 +121,7 @@ def test_autonomous_oauth_refresh_and_upload(worker):
 
 def test_revoked_grant_stops_before_any_drive_request(worker):
     remote, send = worker
-    send.return_value = response({"error": "invalid_grant"}, 400)
+    send.return_value = reply({"error": "invalid_grant"}, 400)
     with pytest.raises(RefreshError):
         remote.lookup(TARGET)
     assert send.call_count == 1
@@ -146,7 +138,7 @@ def test_revoked_grant_stops_before_any_drive_request(worker):
 )
 def test_unusable_destination_prevents_write(worker, bad):
     remote, send = worker
-    send.side_effect = [response(REFRESH), response(ACCOUNT), response({**ROOT, **bad})]
+    send.side_effect = [reply(REFRESH), reply(ACCOUNT), reply({**ROOT, **bad})]
     with pytest.raises(finance.ReviewError):
         remote.write(TARGET, None)
     assert send.call_count == 3

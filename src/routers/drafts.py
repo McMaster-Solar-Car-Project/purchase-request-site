@@ -11,9 +11,10 @@ from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from src.core.logging_utils import PURCHASE_REQUEST_SUBMITTED, log_user_activity
-from src.db.models import ClaimDraft, User
+from src.core.logging_utils import PURCHASE_REQUEST_SUBMITTED, log_member_activity
+from src.db.models import ClaimDraft, Member
 from src.db.schema import get_db
+from src.models.claims import ClaimError
 from src.models.drafts import (
     Attachment,
     DraftContents,
@@ -23,20 +24,20 @@ from src.models.drafts import (
     snapshot,
     validated_claim,
 )
-from src.models.submissions import SubmissionError
-from src.models.user_service import is_user_profile_complete
+from src.models.profiles import ClaimProfile
 from src.routers.utils import Principal, current_member
 from src.services import drafts
-from src.services.draft_files import verified_file
-from src.services.submission_workflow import (
+from src.services.claim_workflow import (
+    ClaimConflictError,
     DraftNotFoundError,
-    SubmissionConflictError,
-    accept_submission,
+    accept_claim,
     review_stamp,
 )
+from src.services.draft_files import verified_file
+from src.services.profiles import is_profile_complete
 
 router = APIRouter(prefix="/api/drafts", tags=["drafts"])
-Member = Annotated[Principal, Depends(current_member)]
+CurrentMember = Annotated[Principal, Depends(current_member)]
 Database = Annotated[Session, Depends(get_db)]
 
 
@@ -54,22 +55,22 @@ Version = Annotated[int, Depends(revision)]
 
 def write(
     draft_id: UUID,
-    member: Member,
+    account: CurrentMember,
     version: Version,
     idempotency_key: Annotated[UUID, Header()],
 ) -> drafts.Write:
-    return drafts.Write(member.id, str(draft_id), version, str(idempotency_key))
+    return drafts.Write(account.id, str(draft_id), version, str(idempotency_key))
 
 
 Edit = Annotated[drafts.Write, Depends(write)]
 
 
 @router.get("/current")
-def current(request: Request, db: Database, member: Member):
+def current(request: Request, db: Database, account: CurrentMember):
     return {
-        "owner": member.id,
+        "owner": account.id,
         "csrf": request.session["csrf"],
-        **snapshot(drafts.active(db, member.id)),
+        **snapshot(drafts.active(db, account.id)),
     }
 
 
@@ -83,10 +84,10 @@ def discard(db: Database, edit: Edit):
     return drafts.save(db, edit, None)
 
 
-@router.put("/{draft_id}/invoices/{invoice_id}/attachments/{kind}")
+@router.put("/{draft_id}/receipts/{receipt_id}/attachments/{kind}")
 async def upload(
     request: Request,
-    invoice_id: UUID,
+    receipt_id: UUID,
     kind: Evidence,
     db: Database,
     edit: Edit,
@@ -99,7 +100,7 @@ async def upload(
             spec = FileSpec.model_validate(
                 {
                     "kind": kind,
-                    "invoice_id": invoice_id,
+                    "receipt_id": receipt_id,
                     "size": form.get("size"),
                     "sha256": form.get("sha256"),
                 }
@@ -109,31 +110,31 @@ async def upload(
             raise HTTPException(
                 422, "Missing or invalid file size or checksum."
             ) from exc
-        except SubmissionError as exc:
+        except ClaimError as exc:
             raise HTTPException(
                 422,
                 {
                     "invalid_file": "Choose a PDF, PNG, JPEG or GIF with matching contents.",
                     "file_too_large": "This file exceeds the per-file limit.",
-                    "batch_too_large": "This file exceeds the draft upload limit.",
+                    "claim_too_large": "This file exceeds the draft upload limit.",
                 }.get(exc.error_code, str(exc)),
             ) from exc
 
 
-@router.delete("/{draft_id}/invoices/{invoice_id}/attachments/{kind}")
-def remove_attachment(invoice_id: UUID, kind: Evidence, db: Database, edit: Edit):
-    return drafts.save(db, edit, Attachment(invoice_id=invoice_id, kind=kind))
+@router.delete("/{draft_id}/receipts/{receipt_id}/attachments/{kind}")
+def remove_attachment(receipt_id: UUID, kind: Evidence, db: Database, edit: Edit):
+    return drafts.save(db, edit, Attachment(receipt_id=receipt_id, kind=kind))
 
 
 @router.get("/{draft_id}/files/{file_id}")
-def download(draft_id: UUID, file_id: UUID, db: Database, member: Member):
-    draft = db.get(ClaimDraft, (member.id, str(draft_id)))
+def download(draft_id: UUID, file_id: UUID, db: Database, account: CurrentMember):
+    draft = db.get(ClaimDraft, (account.id, str(draft_id)))
     if not draft or draft.state != "active":
         raise HTTPException(404, "No active draft.")
     doc = drafts.find(draft.attachments, str(file_id))
     try:
         path = verified_file(draft, doc)
-    except SubmissionError as exc:
+    except ClaimError as exc:
         raise HTTPException(410, str(exc)) from exc
     return FileResponse(
         path,
@@ -144,31 +145,25 @@ def download(draft_id: UUID, file_id: UUID, db: Database, member: Member):
 
 
 @router.post("/{draft_id}/review")
-def review(draft_id: UUID, db: Database, member: Member, version: Version):
-    draft = drafts.locked(db, member.id, str(draft_id), version)
-    user = db.get_one(User, draft.user_id)
-    if not is_user_profile_complete(user):
+def review(draft_id: UUID, db: Database, account: CurrentMember, version: Version):
+    draft = drafts.locked(db, account.id, str(draft_id), version)
+    member = db.get_one(Member, draft.member_id)
+    if not is_profile_complete(member):
         raise HTTPException(422, "Complete your profile before submitting.")
     try:
         result, _ = validated_claim(draft)
         for doc in draft.attachments:
             verified_file(draft, doc)
-        draft.review_hash = review_stamp(user, draft)
-    except SubmissionError as exc:
+        draft.review_hash = review_stamp(member, draft)
+    except ClaimError as exc:
         raise HTTPException(422, str(exc)) from exc
     except ValidationError as exc:
         raise HTTPException(
-            422, "Check the purchases and profile before reviewing."
+            422, "Check the receipts and profile before reviewing."
         ) from exc
     result.update(
         token=draft.review_hash,
-        profile={
-            "name": user.name,
-            "team": user.team,
-            "email": user.email,
-            "transfer": user.personal_email,
-            "address": user.address,
-        },
+        profile=ClaimProfile.model_validate(member).model_dump(),
     )
     try:
         db.commit()
@@ -179,23 +174,23 @@ def review(draft_id: UUID, db: Database, member: Member, version: Version):
 
 @router.post("/{draft_id}/submit")
 def submit(
-    draft_id: UUID, body: Review, db: Database, member: Member, version: Version
+    draft_id: UUID, body: Review, db: Database, account: CurrentMember, version: Version
 ):
     db.close()  # Release the authentication read before preparing workbooks.
     try:
-        receipt = accept_submission(
-            member.id, draft_id, version, review_token=body.token
+        acceptance = accept_claim(
+            account.id, draft_id, version, review_token=body.token
         )
     except DraftNotFoundError as exc:
         raise HTTPException(404, "Draft not found.") from exc
-    except SubmissionConflictError as exc:
+    except ClaimConflictError as exc:
         raise HTTPException(
             409, "Your profile or draft changed. Review it again."
         ) from exc
-    except (SubmissionError, ValidationError) as exc:
+    except (ClaimError, ValidationError) as exc:
         raise HTTPException(
             422, "Check your files and profile, then review again."
         ) from exc
-    if receipt.created:
-        log_user_activity(PURCHASE_REQUEST_SUBMITTED, member.login_email)
-    return {"reference": receipt.reference, "status": receipt.status}
+    if acceptance.created:
+        log_member_activity(PURCHASE_REQUEST_SUBMITTED, account.login_email)
+    return {"reference": acceptance.reference, "status": acceptance.status}

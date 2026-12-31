@@ -6,11 +6,11 @@ from contextlib import closing
 from datetime import UTC, datetime
 from uuid import UUID
 
-from src.db.models import DeliveryAudit, DeliveryStep, Reimbursement
+from src.db.models import Claim, DeliveryAudit, DeliveryStep
 from src.db.schema import SessionLocal, check_database
+from src.services.claim_workflow import clean_orphans
 from src.services.delivery import Plan, Remote
 from src.services.finance import Finance
-from src.services.submission_workflow import clean_orphans
 
 
 def operate(
@@ -20,7 +20,7 @@ def operate(
     if not actor.strip() or not reason.strip():
         raise ValueError("An operator and case reason are required")
     with SessionLocal.begin() as db:
-        job = db.get(Reimbursement, ref, with_for_update=True)
+        job = db.get(Claim, ref, with_for_update=True)
         if not job:
             raise ValueError("Unknown reference")
         plan = Plan.load(db, job)
@@ -74,7 +74,7 @@ def operate(
         error = type(exc).__name__
         found = None
     with SessionLocal.begin() as db:
-        job = db.get(Reimbursement, ref, with_for_update=True)
+        job = db.get(Claim, ref, with_for_update=True)
         audit = db.get_one(DeliveryAudit, audit_id)
         step = db.get_one(DeliveryStep, (ref, name))
         if not job or job.status != "needs_review" or step.external_id:

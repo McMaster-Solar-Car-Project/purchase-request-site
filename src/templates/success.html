@@ -14,10 +14,10 @@
             <h2>${{ total }} CAD</h2>
             <p>Received {{ date }} (Toronto time)</p>
         </div>
-        {{ delivery(receipt.status) }}
+        {{ delivery(claim.status) }}
         <p>You can close this page. Track delivery in Claim history.</p>
         {% if report %}
-        <a href="/submissions/{{ receipt.reference }}/report" class="button button--primary" download="{{ report }}">
+        <a href="/claims/{{ claim.reference }}/report" class="button button--primary" download="{{ report }}">
             Download report (Excel)
         </a>
         {% elif pending %}

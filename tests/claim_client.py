@@ -14,9 +14,9 @@ def headers(revision=1, operation_id=None):
     }
 
 
-def save_draft(client, path, revision, *invoices, operation_id=None):
+def save_draft(client, path, revision, *receipts, operation_id=None):
     return client.put(
-        path, json={"invoices": invoices}, headers=headers(revision, operation_id)
+        path, json={"receipts": receipts}, headers=headers(revision, operation_id)
     )
 
 
@@ -31,23 +31,23 @@ def item(row=1, **fields):
     }
 
 
-def invoice(**fields):
+def receipt(**fields):
     return {
         "id": str(uuid4()),
         "vendor_name": "Amazon",
         "purchase_date": "2024-01-15",
-        "items": [item()],
+        "line_items": [item()],
         **fields,
     }
 
 
-def review_draft(client, *invoices, key=None, files=None):
+def review_draft(client, *receipts, key=None, files=None):
     key = key or str(uuid4())
     path = f"{BASE}/{key}"
-    result = save_draft(client, path, 0, *invoices)
+    result = save_draft(client, path, 0, *receipts)
     if result.status_code != 200:
         return result
-    for purchase in invoices:
+    for purchase in receipts:
         evidence = files
         if evidence is None:
             evidence = {"receipt": b"%PDF-one"}
@@ -55,7 +55,7 @@ def review_draft(client, *invoices, key=None, files=None):
                 evidence["proof"] = b"%PDF-two"
         for kind, data in evidence.items():
             result = client.put(
-                f"{path}/invoices/{purchase['id']}/attachments/{kind}",
+                f"{path}/receipts/{purchase['id']}/attachments/{kind}",
                 headers=headers(result.json()["revision"]),
                 data={
                     "size": str(len(data)),

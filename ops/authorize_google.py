@@ -7,9 +7,9 @@ import os
 from pathlib import Path
 
 from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
 
 from src.models.google_auth import DriveGrant, GmailGrant, GoogleGrant
+from src.services.google_http import drive_email, google_session, request
 
 
 def authorize(
@@ -70,18 +70,14 @@ def authorize(
         refresh_token=consent.refresh_token,
     )
     # Exercise a real refresh before saving. A login hint alone cannot pin the user.
-    if service == "gmail":
-        with build(
-            "oauth2", "v2", credentials=grant.credentials(), static_discovery=True
-        ) as api:
-            info = api.userinfo().get().execute(num_retries=0)
-        selected = info["email"] if info.get("verified_email") else ""
-    else:
-        with build(
-            "drive", "v3", credentials=grant.credentials(), static_discovery=True
-        ) as api:
-            info = api.about().get(fields="user(emailAddress)").execute(num_retries=0)
-        selected = info["user"]["emailAddress"]
+    with google_session(grant.credentials()) as http:
+        if service == "gmail":
+            info = request(
+                http, "GET", "https://www.googleapis.com/oauth2/v2/userinfo"
+            ).json()
+            selected = info["email"] if info.get("verified_email") else ""
+        else:
+            selected = drive_email(http)
     if selected.casefold() != email.casefold():
         raise SystemExit("Wrong Google account. No credentials saved.")
     return grant

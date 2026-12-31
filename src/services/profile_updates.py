@@ -6,10 +6,10 @@ from pathlib import Path
 from starlette.datastructures import UploadFile
 
 from src.core.settings import get_settings
-from src.db.schema import User
+from src.db.schema import Member
 from src.image_processing import convert_signature_to_png_bytes
-from src.models.user_info import ProfileUpdateInput
-from src.models.user_service import DEFAULT_NAME, DEFAULT_PERSONAL_EMAIL
+from src.models.profiles import ProfileUpdateInput
+from src.services.profiles import DEFAULT_ETRANSFER_EMAIL, DEFAULT_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +46,12 @@ def _uploaded_content(
     return content
 
 
-def update_user_profile(
-    user: User,
+def update_profile(
+    member: Member,
     *,
     name: str,
-    email: str,
-    personal_email: str,
+    contact_email: str,
+    etransfer_email: str,
     team: str,
     address: str,
     signature: UploadFile | None = None,
@@ -60,22 +60,22 @@ def update_user_profile(
     settings = get_settings()
     profile_input = ProfileUpdateInput(
         name=name,
-        email=email,
-        personal_email=personal_email,
+        contact_email=contact_email,
+        etransfer_email=etransfer_email,
         team=team,
         address=address,
     )
 
-    user.name = profile_input.name
-    user.email = str(profile_input.email)
-    user.personal_email = str(profile_input.personal_email)
-    user.team = profile_input.team
-    user.address = profile_input.address
+    member.name = profile_input.name
+    member.contact_email = str(profile_input.contact_email)
+    member.etransfer_email = str(profile_input.etransfer_email)
+    member.team = profile_input.team
+    member.address = profile_input.address
 
-    if user.name == DEFAULT_NAME:
-        logger.warning("User is still using default name.")
-    if user.personal_email == DEFAULT_PERSONAL_EMAIL:
-        logger.warning("User is still using default personal email.")
+    if member.name == DEFAULT_NAME:
+        logger.warning("Member still has the default name.")
+    if member.etransfer_email == DEFAULT_ETRANSFER_EMAIL:
+        logger.warning("Member still has the default e-transfer email.")
 
     signature_content = _uploaded_content(
         signature,
@@ -89,12 +89,12 @@ def update_user_profile(
         png_bytes = convert_signature_to_png_bytes(signature_content)
         if png_bytes is None:
             raise ValueError(
-                f"Failed to convert signature to PNG for user {profile_input.email}"
+                f"Failed to convert signature to PNG for member {profile_input.contact_email}"
             )
 
-        user.signature_data = png_bytes
+        member.signature_data = png_bytes
         logger.info(
-            f"Signature converted to PNG and saved for user {profile_input.email}"
+            f"Signature converted to PNG and saved for member {profile_input.contact_email}"
         )
 
     void_cheque_content = _uploaded_content(
@@ -108,8 +108,8 @@ def update_user_profile(
     if void_cheque_content is not None:
         if not void_cheque_content.startswith(b"%PDF-"):
             raise ValueError("Void cheque must be a valid PDF file")
-        user.void_cheque = void_cheque_content
-        logger.info(f"Void cheque PDF saved for user {profile_input.email}")
+        member.void_cheque = void_cheque_content
+        logger.info(f"Void cheque PDF saved for member {profile_input.contact_email}")
 
-    if not user.void_cheque:
+    if not member.void_cheque:
         raise ValueError("Void cheque PDF is required")

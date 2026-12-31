@@ -78,10 +78,10 @@ def current_member(request: Request, db: Session = Depends(get_db)) -> Principal
     if isinstance(sid, str) and isinstance(csrf, str):
         loaded = accounts.load_session(db, sid, csrf)
         if loaded is not None:
-            user, _session = loaded
-            assert user.login_email is not None
+            member, _session = loaded
+            assert member.login_email is not None
             principal = Principal(
-                user.id, user.login_email, user.role, user.session_version
+                member.id, member.login_email, member.role, member.session_version
             )
             request.state.is_admin = principal.is_admin
             return principal

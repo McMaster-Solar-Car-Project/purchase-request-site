@@ -1,4 +1,4 @@
-from src.db.schema import User
+from src.db.schema import Member
 
 
 def test_home_page_renders_main_menu(signed_in_client) -> None:
@@ -21,7 +21,7 @@ def test_home_page_renders_main_menu(signed_in_client) -> None:
 def test_home_page_warns_when_profile_is_incomplete(site, signed_in_client) -> None:
     _, sessions = site
     with sessions() as db:
-        db.get(User, 1).signature_data = None
+        db.get(Member, 1).signature_data = None
         db.commit()
     response = signed_in_client.get("/home")
     assert response.status_code == 200
@@ -29,7 +29,7 @@ def test_home_page_warns_when_profile_is_incomplete(site, signed_in_client) -> N
     assert "Complete profile" in response.text
     assert response.text.count('href="/edit-profile"') == 1
     assert 'href="/dashboard"' not in response.text
-    assert 'href="/submissions"' in response.text
+    assert 'href="/claims"' in response.text
 
 
 def test_home_page_redirects_unauthenticated_users(site) -> None:

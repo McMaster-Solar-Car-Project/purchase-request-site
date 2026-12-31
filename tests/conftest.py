@@ -28,25 +28,25 @@ TEST_PASSWORD = "LocalOnly123!"
 @pytest.fixture
 def site(monkeypatch, tmp_path):
     """Use the app's routes with isolated profiles and submission receipts."""
-    from src.db.schema import Base, User, get_db
+    from src.db.schema import Base, Member, get_db
     from src.main import create_app
-    from src.services import accounts, submission_workflow
+    from src.services import accounts, claim_workflow
 
     engine = create_engine(f"sqlite:///{tmp_path / 'drafts.sqlite'}")
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine)
     encoded = accounts.hash_password(TEST_PASSWORD)
     with sessions() as db:
-        for user_id in (1, 2):
+        for member_id in (1, 2):
             db.add(
-                User(
-                    id=user_id,
-                    name=f"User {user_id}",
-                    email=f"user{user_id}@example.com",
-                    personal_email="personal@example.com",
+                Member(
+                    id=member_id,
+                    name=f"User {member_id}",
+                    contact_email=f"user{member_id}@example.com",
+                    etransfer_email="personal@example.com",
                     address="123 Main St",
                     team="Software",
-                    login_email=f"user{user_id}@example.com",
+                    login_email=f"user{member_id}@example.com",
                     password_hash=encoded,
                     enabled=True,
                     role="member",
@@ -56,9 +56,9 @@ def site(monkeypatch, tmp_path):
             )
         db.commit()
     monkeypatch.setattr(
-        submission_workflow.get_settings(), "sessions_root", tmp_path / "private"
+        claim_workflow.get_settings(), "sessions_root", tmp_path / "private"
     )
-    monkeypatch.setattr(submission_workflow, "SessionLocal", sessions)
+    monkeypatch.setattr(claim_workflow, "SessionLocal", sessions)
     app = create_app()
     app.state.limiter.reset()
 
@@ -68,10 +68,10 @@ def site(monkeypatch, tmp_path):
 
     app.dependency_overrides[get_db] = database
 
-    @app.get("/test-login/{user_id}")
-    def test_login(request: Request, user_id: int):
+    @app.get("/test-login/{member_id}")
+    def test_login(request: Request, member_id: int):
         with sessions() as db:
-            user = db.get(User, user_id)
+            user = db.get(Member, member_id)
             assert user is not None
             raw_sid, session = accounts.create_session(
                 db, user.id, csrf_token="test-csrf"

@@ -6,7 +6,7 @@ from limits import RateLimitItemPerHour
 from sqlalchemy.orm import Session
 
 from src.core.identity import normalize_email
-from src.core.logging_utils import LOGIN_SUCCEEDED, log_user_activity
+from src.core.logging_utils import LOGIN_SUCCEEDED, log_member_activity
 from src.db.schema import get_db
 from src.routers.utils import Principal, current_member, limiter, templates
 from src.services import accounts, reset_email
@@ -53,8 +53,8 @@ def login(
     password: str = Form(default="", max_length=256),
     db: Session = Depends(get_db),
 ):
-    user = accounts.authenticate_password(db, email, password)
-    if user is None or not user.login_email:
+    member = accounts.authenticate_password(db, email, password)
+    if member is None or not member.login_email:
         # Clear any existing session when a sign-in attempt fails.
         accounts.delete_session(db, request.session.get("sid"))
         db.commit()
@@ -66,11 +66,11 @@ def login(
             status_code=401,
         )
     accounts.delete_session(db, request.session.get("sid"))
-    raw_sid, session = accounts.create_session(db, user.id)
+    raw_sid, session = accounts.create_session(db, member.id)
     db.commit()
     request.session.clear()
     request.session.update(sid=raw_sid, csrf=session.csrf_token)
-    log_user_activity(LOGIN_SUCCEEDED, user.login_email)
+    log_member_activity(LOGIN_SUCCEEDED, member.login_email)
     return RedirectResponse("/home", status_code=303)
 
 
@@ -188,14 +188,14 @@ def set_password_page(
             context={"valid": False, "error": ""},
             status_code=400,
         )
-    token_row, user = loaded
+    token_row, member = loaded
     return templates.TemplateResponse(
         request=request,
         name="set_password.html",
         context={
             "valid": True,
             "token": token,
-            "login_email": user.login_email,
+            "login_email": member.login_email,
             "purpose": token_row.purpose,
             "error": "",
         },
@@ -235,7 +235,7 @@ def set_password_submit(
             status_code=422,
         )
     try:
-        user = accounts.consume_auth_token_and_set_password(db, token, password)
+        member = accounts.consume_auth_token_and_set_password(db, token, password)
     except accounts.AccountError as exc:
         return templates.TemplateResponse(
             request=request,
@@ -249,7 +249,7 @@ def set_password_submit(
             },
             status_code=422,
         )
-    if user is None or not user.login_email:
+    if member is None or not member.login_email:
         return templates.TemplateResponse(
             request=request,
             name="set_password.html",
@@ -259,14 +259,14 @@ def set_password_submit(
     accounts.delete_session(db, request.session.get("sid"))
     request.session.clear()
     if token_row.purpose == "reset":
-        address = user.login_email
+        address = member.login_email
         db.commit()
         tasks.add_task(reset_email.notify_password_change, address)
         return RedirectResponse("/login?notice=password_updated", status_code=303)
-    raw_sid, session = accounts.create_session(db, user.id)
+    raw_sid, session = accounts.create_session(db, member.id)
     db.commit()
     request.session.update(sid=raw_sid, csrf=session.csrf_token)
-    log_user_activity(LOGIN_SUCCEEDED, user.login_email)
+    log_member_activity(LOGIN_SUCCEEDED, member.login_email)
     return RedirectResponse("/home", status_code=303)
 
 

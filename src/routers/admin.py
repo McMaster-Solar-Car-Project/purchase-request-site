@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, defer
 
 from src.core.business_time import business_time, stored_utc
 from src.core.identity import normalize_email
-from src.db.models import AuthToken, DeliveryStep, Reimbursement, User, UserSession
+from src.db.models import AuthToken, Claim, DeliveryStep, Member, MemberSession
 from src.db.schema import get_db
 from src.delivery_admin import operate
 from src.models.drafts import money
@@ -46,13 +46,13 @@ def members_page(
     q: str = Query(default="", max_length=120),
 ):
     query = (
-        select(User, AuthToken.sent_at, AuthToken.expires_at)
-        .outerjoin(AuthToken, AuthToken.user_id == User.id)
-        .options(defer(User.signature_data), defer(User.void_cheque))
+        select(Member, AuthToken.sent_at, AuthToken.expires_at)
+        .outerjoin(AuthToken, AuthToken.member_id == Member.id)
+        .options(defer(Member.signature_data), defer(Member.void_cheque))
         .order_by(
-            User.enabled.desc(),
-            case((User.role == "admin", 0), else_=1),
-            User.id.desc(),
+            Member.enabled.desc(),
+            case((Member.role == "admin", 0), else_=1),
+            Member.id.desc(),
         )
     )
     term = q.strip().lower()
@@ -60,16 +60,18 @@ def members_page(
         like = f"%{term}%"
         query = query.where(
             or_(
-                func.lower(User.name).like(like),
-                func.lower(User.login_email).like(like),
-                func.lower(User.email).like(like),
-                func.lower(User.team).like(like),
+                func.lower(Member.name).like(like),
+                func.lower(Member.login_email).like(like),
+                func.lower(Member.contact_email).like(like),
+                func.lower(Member.team).like(like),
             )
         )
     users = db.execute(query).all()
 
     # Summary counts across the full directory.
-    all_rows = db.execute(select(User.enabled, User.password_hash.is_not(None))).all()
+    all_rows = db.execute(
+        select(Member.enabled, Member.password_hash.is_not(None))
+    ).all()
     counts = {
         "total": len(all_rows),
         "active": sum(1 for en, has_pw in all_rows if en and has_pw),
@@ -82,7 +84,7 @@ def members_page(
             "id": u.id,
             "name": u.name,
             "login_email": u.login_email,
-            "email": u.email,
+            "contact_email": u.contact_email,
             "team": u.team,
             "role": u.role,
             "enabled": u.enabled,
@@ -107,7 +109,7 @@ def members_page(
     # once, only in the submitting officer's session, after the redirect.
     skipped = []
     if request.session.pop("has_skipped_invites", False):
-        session = db.get_one(UserSession, accounts.hash_token(request.session["sid"]))
+        session = db.get_one(MemberSession, accounts.hash_token(request.session["sid"]))
         skipped = session.skipped_invites or []
         session.skipped_invites = None
         db.commit()
@@ -171,14 +173,14 @@ def invite_members(
         seen.add(address)
         try:
             with db.begin_nested():
-                user, token = accounts.invite_member(db, address)
+                member, token = accounts.invite_member(db, address)
         except accounts.AccountError as exc:
             skipped.append([entry, str(exc)])
             continue
-        assert user.login_email is not None
-        created.append((user.login_email, token))
+        assert member.login_email is not None
+        created.append((member.login_email, token))
     if skipped:
-        session = db.get_one(UserSession, accounts.hash_token(request.session["sid"]))
+        session = db.get_one(MemberSession, accounts.hash_token(request.session["sid"]))
         session.skipped_invites = skipped
         request.session["has_skipped_invites"] = True
     db.commit()
@@ -194,10 +196,10 @@ def invite_members(
     return RedirectResponse("/admin/members", status_code=303)
 
 
-@router.post("/members/{user_id}/reset-link")
+@router.post("/members/{member_id}/reset-link")
 def member_reset_link(
     request: Request,
-    user_id: int,
+    member_id: int,
     db: Database,
     _admin: Admin,
     tasks: BackgroundTasks,
@@ -206,9 +208,9 @@ def member_reset_link(
         _set_flash(request, kind="error", message="Email unavailable. Try again later.")
         return RedirectResponse("/admin/members", status_code=303)
     try:
-        user, token = accounts.create_member_reset_token(db, user_id)
-        assert user.login_email is not None
-        address, purpose = user.login_email, accounts.link_purpose(user)
+        member, token = accounts.create_member_reset_token(db, member_id)
+        assert member.login_email is not None
+        address, purpose = member.login_email, accounts.link_purpose(member)
         db.commit()
     except accounts.AccountError as exc:
         db.rollback()
@@ -219,29 +221,29 @@ def member_reset_link(
     return RedirectResponse("/admin/members", status_code=303)
 
 
-@router.post("/members/{user_id}/toggle-enabled")
+@router.post("/members/{member_id}/toggle-enabled")
 def toggle_enabled(
     request: Request,
-    user_id: int,
+    member_id: int,
     db: Database,
     _admin: Admin,
     tasks: BackgroundTasks,
     enabled: bool = Form(...),
 ):
     try:
-        user = accounts.set_member_enabled(db, user_id, enabled)
-        send_invite = enabled and not user.password_hash
+        member = accounts.set_member_enabled(db, member_id, enabled)
+        send_invite = enabled and not member.password_hash
         if send_invite:
             if not reset_email.mail_available():
                 raise accounts.AccountError(
                     "Email unavailable. Account remains disabled."
                 )
-            assert user.login_email is not None
-            token = accounts.create_auth_token(db, user.id, "invite")
+            assert member.login_email is not None
+            token = accounts.create_auth_token(db, member.id, "invite")
             tasks.add_task(
-                reset_email.send_password_link, user.login_email, token, "invite"
+                reset_email.send_password_link, member.login_email, token, "invite"
             )
-        label = user.login_email or user.name or f"Account {user.id}"
+        label = member.login_email or member.name or f"Account {member.id}"
         db.commit()
     except accounts.AccountError as exc:
         db.rollback()
@@ -254,22 +256,22 @@ def toggle_enabled(
     return RedirectResponse("/admin/members", status_code=303)
 
 
-@router.post("/members/{user_id}/role")
+@router.post("/members/{member_id}/role")
 def toggle_role(
     request: Request,
-    user_id: int,
+    member_id: int,
     db: Database,
     _admin: Admin,
     role: Literal["member", "admin"] = Form(...),
 ):
     try:
-        user = accounts.set_member_role(db, user_id, role)
+        member = accounts.set_member_role(db, member_id, role)
         db.commit()
     except accounts.AccountError as exc:
         db.rollback()
         _set_flash(request, kind="error", message=str(exc))
         return RedirectResponse("/admin/members", status_code=303)
-    label = user.login_email or user.name or f"Account {user.id}"
+    label = member.login_email or member.name or f"Account {member.id}"
     _set_flash(request, kind="success", message=f"Updated {label} to {role}.")
     return RedirectResponse("/admin/members", status_code=303)
 
@@ -277,19 +279,15 @@ def toggle_role(
 @router.get("/deliveries")
 def deliveries_page(request: Request, db: Database, _admin: Admin):
     priority = case(
-        (Reimbursement.status == "needs_review", 0),
-        (Reimbursement.status == "delivering", 1),
-        (Reimbursement.status == "received", 2),
+        (Claim.status == "needs_review", 0),
+        (Claim.status == "delivering", 1),
+        (Claim.status == "received", 2),
         else_=3,
     )
-    batches = list(
-        db.scalars(
-            select(Reimbursement)
-            .order_by(priority, Reimbursement.accepted_at.desc())
-            .limit(50)
-        )
+    claims = list(
+        db.scalars(select(Claim).order_by(priority, Claim.accepted_at.desc()).limit(50))
     )
-    refs = [b.reference for b in batches]
+    refs = [b.reference for b in claims]
     steps_by_ref: dict[str, list[DeliveryStep]] = {ref: [] for ref in refs}
     if refs:
         for step in db.scalars(
@@ -298,22 +296,22 @@ def deliveries_page(request: Request, db: Database, _admin: Admin):
             steps_by_ref[step.reference].append(step)
 
     records = []
-    for batch in batches:
-        steps = steps_by_ref.get(batch.reference, [])
+    for claim in claims:
+        steps = steps_by_ref.get(claim.reference, [])
         unresolved = [s.name for s in steps if not s.external_id]
         records.append(
             {
-                "reference": batch.reference,
-                "date": business_time(stored_utc(batch.accepted_at)).strftime(
+                "reference": claim.reference,
+                "date": business_time(stored_utc(claim.accepted_at)).strftime(
                     "%b %d, %Y %H:%M"
                 ),
-                "claimant": batch.profile.get("name") or f"User #{batch.user_id}",
-                "total": money(batch.total_cad),
-                "status": batch.status,
-                "attempts": batch.attempts,
-                "last_error": batch.last_error or "",
+                "claimant": claim.profile.get("name") or f"Member #{claim.member_id}",
+                "total": money(claim.total_cad),
+                "status": claim.status,
+                "attempts": claim.attempts,
+                "last_error": claim.last_error or "",
                 "unresolved": unresolved,
-                "can_resume": batch.status == "needs_review" and not unresolved,
+                "can_resume": claim.status == "needs_review" and not unresolved,
             }
         )
     flash = request.session.pop("admin_flash", None)

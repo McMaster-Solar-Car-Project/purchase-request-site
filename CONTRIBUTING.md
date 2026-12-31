@@ -148,6 +148,17 @@ Keep mailbox access limited to trusted administrators. Sent mail contains
 working links until used or expired. The web app sends through the Gmail API.
 Only the worker gets the Drive grant. Existing passwords work during Gmail outages.
 
+### Google API writes
+
+Use `src/services/google_http.py` for Drive, Sheets and Gmail requests.
+It uses `google-auth` with `requests` and sets a five-second connect timeout
+and a 35-second read timeout. Tokens refresh before a request when needed.
+
+A lost response can mean Google already accepted a write. Keep automatic
+retries and redirects off for API writes. The delivery worker checks Drive
+and Sheets for an exact match before it continues. Run
+`bash tests/ops/delivery.sh` to verify recovery after a lost response.
+
 ### Member access
 
 Open **Admin dashboard → Members**. For an existing profile, confirm the
@@ -178,16 +189,25 @@ these commands.
 - `enable ID` and `disable ID` change access. `invite-new EMAIL` creates a new
   profile. `make-admin EMAIL` bootstraps an officer at an existing login.
 
-### Drafts and reimbursement amounts
+### Member profiles and claims
+
+A member signs in with `login_email`. Finance receives `contact_email` and
+`etransfer_email` from the reviewed profile. A claim contains receipts, each
+with its own `line_items`. Use `/claims` for the member’s history.
+
+SQLAlchemy maps the member, claim and receipt models to the original database
+names. The editor, stored drafts and retry hashes use the same field names.
+
+### Drafts and claim amounts
 
 Read the member's draft with `GET /api/drafts/current`. Save the full ordered
-list of receipts and items with `PUT /api/drafts/{id}` and a JSON body of
-`{"invoices": [...]}`. Use a new draft UUID and `If-Match: 0` for the first
+list of receipts and line items with `PUT /api/drafts/{id}` and a JSON body of
+`{"receipts": [...]}`. Use a new draft UUID and `If-Match: 0` for the first
 save. After that, send the saved revision in `If-Match`. Use `DELETE` on the
 same URL to discard the draft.
 
 Upload or remove individual files with `PUT` or `DELETE` at
-`/api/drafts/{id}/invoices/{invoice_id}/attachments/{kind}`. The server keeps
+`/api/drafts/{id}/receipts/{receipt_id}/attachments/{kind}`. The server keeps
 attachments with their receipt IDs across edits and drops them when the
 receipt is removed. Only uploads use multipart requests.
 
@@ -199,8 +219,7 @@ If another edit won, keep the tab open and check the saved version before
 discarding any unsaved text.
 
 Use `validated_claim` in `src/models/drafts.py` for review and submission.
-It returns the invoices in receipt order using the same calculations as the
-draft preview.
+It preserves the draft order and uses the same calculations as the preview.
 Submit the reviewed revision and token to `/api/drafts/{id}/submit`. Repeating
 that request returns the original reference.
 
@@ -208,7 +227,7 @@ Keep full decimal precision through item totals, discounts, tax and shipping.
 For USD receipts, use the actual CAD charge and keep the original charge for
 the exchange rate. Round each receipt's final CAD amount to cents, half up
 (`100.00499999` becomes `100.00` and `100.005` becomes `100.01`). Sum those
-amounts for the submission minimum, review, stored total and Finance outputs.
+amounts for the claim minimum, review, stored total and Finance outputs.
 Change `REVIEW_POLICY` when the calculation changes so saved drafts require
 a fresh review.
 
@@ -339,6 +358,11 @@ login addresses and removes legacy admin privileges. It sends no emails.
    Restoring the old image requires restoring the matching database backup.
    Retain the old Firebase configuration until the rollback window closes.
    Publish the updated privacy page separately when switching sign-in.
+
+Migration `0010_draft_fields` updates active drafts to use `line_items` and
+`receipt_id`. Members with the editor open must reload and review their drafts
+again. Saved details and files stay in place. Submitted claims and pending
+deliveries are unchanged.
 
 Run **Build and Deploy to Production** manually from `main`. Use `prepare_only`
 to pull the exact image and validate Compose while the site stays online.

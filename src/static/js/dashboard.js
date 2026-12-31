@@ -4,7 +4,7 @@ import { currency, errors, review } from "./dashboard/forms.js";
 
 const $ = id => document.getElementById(id);
 const editor = new DashboardAutosave();
-const list = $("purchases");
+const list = $("receipts");
 let token;
 const row = () => ({ id: crypto.randomUUID() });
 const cardFor = id => list.querySelector(`details[data-id="${id}"]`);
@@ -24,13 +24,13 @@ function change(prepare, open, focus) {
     });
 }
 
-function editInvoices(update, open, focus) {
-    change(draft => saveDraft(draft, update(draft.invoices)), open, focus);
+function editReceipts(update, open, focus) {
+    change(draft => saveDraft(draft, update(draft.receipts)), open, focus);
 }
 
 $("add").onclick = () => {
-    const purchase = { id: crypto.randomUUID(), items: [row()] };
-    editInvoices(invoices => [...invoices, purchase], purchase.id, '[data-field="vendor_name"]');
+    const receipt = { id: crypto.randomUUID(), line_items: [row()] };
+    editReceipts(receipts => [...receipts, receipt], receipt.id, '[data-field="vendor_name"]');
 };
 $("discard").onclick = () => {
     if (confirm("Discard this entire saved draft? Submitted claims will stay in your history.")) {
@@ -56,32 +56,32 @@ list.addEventListener("click", event => {
     if (!button) return;
     const card = button.closest("details");
     const id = card.dataset.id;
-    function editItems(update, focus) {
-        editInvoices(invoices => invoices.map(p =>
-            p.id === id ? { ...p, items: update(p.items) } : p), id, focus);
+    function editLineItems(update, focus) {
+        editReceipts(receipts => receipts.map(p =>
+            p.id === id ? { ...p, line_items: update(p.line_items) } : p), id, focus);
     }
     switch (button.dataset.action) {
         case "add-line": {
-            editItems(items => [...items, row()], '.purchase-line:last-child [data-field="name"]');
+            editLineItems(items => [...items, row()], '.line-item:last-child [data-field="name"]');
             break;
         }
         case "remove-line": {
             if (!confirm("Remove this item?")) return;
-            const item = button.closest(".purchase-line").dataset.id;
-            editItems(items => items.filter(line => line.id !== item), '[data-action="add-line"]');
+            const item = button.closest(".line-item").dataset.id;
+            editLineItems(items => items.filter(line => line.id !== item), '[data-action="add-line"]');
             break;
         }
         case "remove-file": {
             if (!confirm("Remove this saved file?")) return;
             const kind = button.closest(".evidence").dataset.kind;
             const focus = kind === "proof" && card.querySelector('[data-field=currency]').value === "CAD" ? "receipt" : kind;
-            change(draft => mutation(draft, `/invoices/${id}/attachments/${kind}`, "DELETE"),
+            change(draft => mutation(draft, `/receipts/${id}/attachments/${kind}`, "DELETE"),
                 id, `[data-kind="${focus}"] input`);
             break;
         }
         case "remove":
             if (confirm("Remove this receipt, its items and attached files?")) {
-                editInvoices(invoices => invoices.filter(p => p.id !== id));
+                editReceipts(receipts => receipts.filter(p => p.id !== id));
             }
             break;
         case "done":
@@ -109,7 +109,7 @@ function upload(area, file) {
             body.append("file", file);
             body.append("size", file.size);
             body.append("sha256", hash);
-            save = mutation(editor.state, `/invoices/${id}/attachments/${kind}`, "PUT", body);
+            save = mutation(editor.state, `/receipts/${id}/attachments/${kind}`, "PUT", body);
         }
         const data = await save();
         editor.show(data, id);
@@ -160,7 +160,7 @@ $("review").onclick = () => editor.run(async () => {
 $("back").onclick = () => {
     if (!editor.busy && !editor.failed) showReview(false);
 };
-$("review-purchases").onclick = event => {
+$("review-receipts").onclick = event => {
     const edit = event.target.closest("[data-receipt]");
     if (!edit || editor.busy || editor.failed) return;
     showReview(false);
@@ -174,7 +174,7 @@ $("submit").onclick = () => editor.run(async () => {
     try {
         await request(`/${id}/submit`, "POST", { token }, revision);
         editor.busy = false;
-        location.assign(`/success?submission_id=${id}`);
+        location.assign(`/success?draft_id=${id}`);
     } finally {
         $("submit").textContent = "Submit claim";
     }
