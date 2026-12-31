@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% set member_page = "admin" %}
+{% from "_components.html" import notice %}
+{% block title %}Admin: Members | Purchase requests{% endblock %}
+{% block body %}
+<main class="app-shell admin-shell">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">Club administration</p>
+            <h1>Members</h1>
+        </div>
+        <nav class="admin-tabs" aria-label="Admin sections">
+            <a href="/admin/members" class="button button--primary" aria-current="page">Members</a>
+            <a href="/admin/deliveries" class="button button--secondary">Deliveries</a>
+        </nav>
+    </header>
+
+    {% if flash %}{{ notice(flash.message, flash.kind) }}{% endif %}
+    {% if skipped %}
+    <section class="app-card invite-skips" aria-labelledby="skipped-title">
+        <h2 id="skipped-title">Skipped invitations ({{ skipped | length }})</h2>
+        <ul>
+            {% for address, reason in skipped %}
+            <li><strong>{{ address }}</strong> {{ reason }}</li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+    {% if not mail_enabled %}{{ notice("Email is unavailable. Invitations and resets are paused.", "error") }}{% endif %}
+
+    <section class="admin-stats" aria-label="Directory summary">
+        <div class="app-card stat-card"><small>Total</small><strong>{{ counts.total }}</strong></div>
+        <div class="app-card stat-card"><small>Active</small><strong>{{ counts.active }}</strong></div>
+        <div class="app-card stat-card"><small>Invited</small><strong>{{ counts.invited }}</strong></div>
+        <div class="app-card stat-card"><small>Disabled</small><strong>{{ counts.disabled }}</strong></div>
+    </section>
+
+    <section class="app-card form-card admin-invite-card">
+        <div>
+            <h2>Invite members</h2>
+            <p class="muted-copy">
+                Add up to 50 new members, one address per line. For returning members, find their profile below and check the sign-in address before enabling access.
+            </p>
+        </div>
+        <form method="post" action="/admin/members/invite" class="admin-invite-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label for="invite-emails" class="field-label">Sign-in emails</label>
+            <textarea id="invite-emails" name="emails" class="field-control" rows="2" placeholder="member@mcmaster.ca&#10;another@gmail.com" required></textarea>
+            <div class="form-actions">
+                <button type="submit" class="button button--primary" {% if not mail_enabled %}disabled{% endif %}>Send invitations</button>
+            </div>
+        </form>
+    </section>
+
+    <form method="get" action="/admin/members" class="admin-search">
+        <label for="member-search" class="field-label">Filter members</label>
+        <div class="admin-search-row">
+            <input id="member-search" class="field-control" type="search" name="q" value="{{ query }}" placeholder="Search by name, email or team">
+            <button type="submit" class="button button--secondary">Search</button>
+            {% if query %}<a class="button button--secondary" href="/admin/members">Clear</a>{% endif %}
+        </div>
+    </form>
+
+    <p class="muted-copy">Refresh to check when Gmail accepted each email. If it stays unconfirmed, resend it. Only the newest link works.</p>
+    <section class="admin-list" aria-label="Member directory">
+        {% for m in members %}
+        <article class="app-card admin-member-row">
+            <div class="admin-member-info">
+                <div class="admin-member-title">
+                    <h3>{{ m.name or "Profile incomplete" }}</h3>
+                    <span class="pill pill--{{ m.status }}">{{ m.status | title }}</span>
+                    {% if m.role == "admin" %}<span class="pill pill--admin">Admin</span>{% endif %}
+                </div>
+                <p class="admin-member-meta">
+                    <span>#{{ m.id }}</span>
+                    {% if m.login_email %}
+                    <span>Sign-in: <strong>{{ m.login_email }}</strong></span>
+                    {% else %}
+                    <span class="text-danger">No sign-in email</span>
+                    {% endif %}
+                    {% if m.team %}<span>{{ m.team }}</span>{% endif %}
+                    {% if m.email and m.email != m.login_email %}<span>Finance: {{ m.email }}</span>{% endif %}
+                </p>
+                {% if not m.login_email %}
+                <p class="text-danger">An operator must verify this member’s sign-in address.</p>
+                {% elif m.enabled and m.expired %}
+                <p class="muted-copy">The last link expired.</p>
+                {% elif m.enabled and m.sent_at %}
+                <p class="muted-copy">Gmail accepted the email on {{ m.sent_at }} (Toronto).</p>
+                {% elif m.enabled and m.pending_email %}
+                <p class="muted-copy">{{ "Reset" if m.has_password else "Invitation" }} email unconfirmed</p>
+                {% endif %}
+            </div>
+            <div class="admin-member-actions">
+                {% if m.enabled and m.login_email and mail_enabled %}
+                <form method="post" action="/admin/members/{{ m.id }}/reset-link">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="button button--secondary">{{ "Email reset link" if m.has_password else "Resend invitation" }}</button>
+                </form>
+                {% endif %}
+                {% if not m.is_self and m.login_email %}
+                <form method="post" action="/admin/members/{{ m.id }}/toggle-enabled" data-confirm="{{ 'Disable access for' if m.enabled else 'Confirm this sign-in address and enable access for' }} {{ m.login_email }}?">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="enabled" value="{{ 'false' if m.enabled else 'true' }}">
+                    <button type="submit" class="button button--secondary">{{ "Disable" if m.enabled else "Enable" if m.has_password else "Enable and invite" }}</button>
+                </form>
+                {% if m.enabled and m.has_password %}
+                <form method="post" action="/admin/members/{{ m.id }}/role" data-confirm="{{ 'Remove admin access for' if m.role == 'admin' else 'Give admin access to' }} {{ m.login_email }}?">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="role" value="{{ 'member' if m.role == 'admin' else 'admin' }}">
+                    <button type="submit" class="button button--secondary">{{ "Remove admin" if m.role == "admin" else "Make admin" }}</button>
+                </form>
+                {% endif %}
+                {% endif %}
+            </div>
+        </article>
+        {% else %}
+        <div class="app-card status-card">
+            <h2>No matching members</h2>
+            <p class="subtitle">Invite a member above or clear your search filter.</p>
+        </div>
+        {% endfor %}
+    </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ static_asset_prefix }}/js/admin.js"></script>
+{% endblock %}

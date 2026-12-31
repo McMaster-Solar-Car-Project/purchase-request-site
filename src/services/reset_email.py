@@ -1,94 +1,134 @@
-"""Send Firebase password links through the club's Gmail account."""
+"""Send local password links through the club's send-only Gmail API grant."""
 
 import logging
 from base64 import urlsafe_b64encode
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from email.message import EmailMessage
-from urllib.parse import parse_qs, urlsplit
+from typing import Literal
+from urllib.parse import urlencode
 
-from firebase_admin import auth
 from googleapiclient.discovery import build
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.orm import defer
 
+from src.core.identity import normalize_email
 from src.core.settings import get_settings
-from src.db.schema import SessionLocal, User
-from src.models.google_auth import GmailGrant
+from src.db.models import AuthToken, User
+from src.db.schema import SessionLocal
 from src.services import accounts
 from src.services.finance import GoogleHttp
 
 logger = logging.getLogger(__name__)
 
 
-def eligible(user: auth.UserRecord) -> bool:
-    if user.disabled or not user.email:
-        return False
-    approval = accounts.member_approval(user)
-    if not approval:
-        return False
-    # Imported members have no binding until the first successful sign-in.
-    with SessionLocal() as db:
-        query = select(User.id, User.enabled, User.firebase_uid)
-        if approval == "new":
-            row = db.execute(query.where(User.firebase_uid == user.uid)).one_or_none()
-            if row is not None:
-                return row.enabled
-            return not accounts.login_in_use(db, user.uid, user.email)
-        row = db.execute(query.where(User.id == approval)).one_or_none()
-        return row is not None and (
-            row.firebase_uid is None or (row.firebase_uid == user.uid and row.enabled)
-        )
+def mail_available() -> bool:
+    return get_settings().gmail_grant is not None
 
 
-def send_message(grant: GmailGrant, address: str, link: str) -> None:
-    url = urlsplit(link)
-    params = parse_qs(url.query)
-    project = get_settings().firebase_project_id
-    if (
-        url.scheme != "https"
-        or url.netloc != f"{project}.firebaseapp.com"
-        or url.path != "/__/auth/action"
-        or params.get("mode") != ["resetPassword"]
-        or not params.get("oobCode")
-    ):
-        raise ValueError("Unexpected Firebase reset link")
-    message = EmailMessage()
-    message["From"] = f"McMaster Solar Car <{grant.email}>"
-    message["To"] = address
-    message["Subject"] = "Set your McMaster Solar Car purchase request password"
-    message.set_content(
-        "You requested a password link for the McMaster Solar Car purchase request site.\n\n"
-        "Use this link to set a new password, then return to the site to sign in.\n\n"
-        f"{link}\n\n"
-        "If you didn't request this email, you can ignore it. Your password hasn't changed.\n"
-    )
-    raw = urlsafe_b64encode(message.as_bytes()).decode("ascii")
+@contextmanager
+def gmail_sender() -> Generator[Callable[[str, str, str], None]]:
+    """One Gmail client and OAuth credential per task, never shared across threads."""
+    grant = get_settings().gmail_grant
+    if grant is None:
+        raise ValueError("Missing Gmail configuration")
     with build(
         "gmail", "v1", http=GoogleHttp(grant.credentials()), static_discovery=True
     ) as api:
-        result = (
-            api.users()
-            .messages()
-            .send(userId="me", body={"raw": raw})
-            .execute(num_retries=0)
-        )
-    if not result.get("id"):
-        raise ValueError("Missing Gmail acknowledgement")
+        messages = api.users().messages()
+
+        def send(to_address: str, subject: str, body: str) -> None:
+            message = EmailMessage()
+            message["From"] = f"McMaster Solar Car <{grant.email}>"
+            message["To"] = to_address
+            message["Subject"] = subject
+            message.set_content(body)
+            raw = urlsafe_b64encode(message.as_bytes()).decode("ascii")
+            result = messages.send(userId="me", body={"raw": raw}).execute(
+                num_retries=0
+            )
+            if not result.get("id"):
+                raise ValueError("Missing Gmail acknowledgement")
+
+        yield send
 
 
-def deliver_reset(grant: GmailGrant, address: str) -> None:
-    """Run after the generic response. Never log provider errors or retry a send."""
-    stage = "lookup"
-    try:
-        api = accounts.firebase()
-        user = api.get_user_by_email(address)
-        if not user.email or user.email.lower() != address or not eligible(user):
-            return
-        stage = "link"
-        link = api.generate_password_reset_link(user.email)
-        stage = "send"
-        send_message(grant, user.email, link)
-    except auth.UserNotFoundError:
-        return
-    except Exception as exc:
-        logger.error("Password email failed during %s (%s)", stage, type(exc).__name__)
+def send_password_links(
+    recipients: list[tuple[str, str]], purpose: Literal["invite", "reset"]
+) -> int:
+    """Send individually after commit. A failed send must not block the rest."""
+    if purpose == "invite":
+        subject = "Activate your McMaster Solar Car account"
+        text = "The club approved your purchase request account. Set your password within 7 days."
     else:
-        logger.info("Gmail accepted a password email")
+        subject = "Reset your McMaster Solar Car password"
+        text = (
+            "Use this link within 20 minutes to reset your purchase request password."
+        )
+    confirmed = 0
+    try:
+        origin = get_settings().public_origin
+        with gmail_sender() as send:
+            for address, token in recipients:
+                link = f"{origin}/set-password?{urlencode({'token': token})}"
+                try:
+                    send(
+                        address,
+                        subject,
+                        f"{text}\n\n{link}\n\nThis link works once. If you didn't request it, ignore this email.",
+                    )
+                    with SessionLocal.begin() as db:
+                        db.execute(
+                            update(AuthToken)
+                            .where(AuthToken.token_hash == accounts.hash_token(token))
+                            .values(sent_at=datetime.now(UTC))
+                        )
+                    confirmed += 1
+                except Exception as exc:
+                    logger.error("Password email unconfirmed (%s)", type(exc).__name__)
+    except Exception as exc:
+        logger.error("Gmail unavailable (%s)", type(exc).__name__)
+    return confirmed
+
+
+def send_password_link(
+    address: str, token: str, purpose: Literal["invite", "reset"]
+) -> bool:
+    return send_password_links([(address, token)], purpose) == 1
+
+
+def deliver_reset(address: str) -> None:
+    """Only an approved sign-in address may receive a link, including first setup."""
+    normalized = normalize_email(address)
+    if not normalized:
+        return
+    try:
+        with SessionLocal.begin() as db:
+            user = db.scalar(
+                select(User)
+                .options(defer(User.signature_data), defer(User.void_cheque))
+                .where(User.login_email == normalized, User.enabled)
+                .with_for_update()
+            )
+            if user is None:
+                return
+            purpose = accounts.link_purpose(user)
+            token = accounts.create_auth_token(db, user.id, purpose)
+        send_password_link(normalized, token, purpose)
+    except Exception as exc:
+        logger.error("Password link request failed (%s)", type(exc).__name__)
+
+
+def notify_password_change(address: str) -> None:
+    try:
+        if mail_available():
+            with gmail_sender() as send:
+                send(
+                    address,
+                    "Your McMaster Solar Car password changed",
+                    "Your purchase request password was changed and previous sessions were signed out. "
+                    "If this wasn't you, contact a club officer immediately.",
+                )
+    except Exception as exc:
+        logger.error("Password change notification failed (%s)", type(exc).__name__)

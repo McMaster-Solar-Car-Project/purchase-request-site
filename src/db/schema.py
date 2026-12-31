@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from src.core.settings import get_settings
 from src.db.models import (
+    AuthToken,
     Base,
     ClaimDraft,
     DeliveryAudit,
@@ -18,14 +19,17 @@ from src.db.models import (
     ReceiptItem,
     Reimbursement,
     User,
+    UserSession,
     normalize_postgres_url,
 )
 
 __all__ = [
+    "AuthToken",
     "Base",
     "DraftSubmission",
     "SessionLocal",
     "User",
+    "UserSession",
     "check_database",
     "engine",
     "get_db",
@@ -34,6 +38,7 @@ __all__ = [
 
 def _resolve_database_url() -> str:
     settings = get_settings()
+    settings.require_test_database()
     raw_url = settings.database_url
     if raw_url:
         return normalize_postgres_url(raw_url)
@@ -85,6 +90,8 @@ def check_database() -> None:
             raise RuntimeError("Database is not at this release's Alembic head")
         for table in (
             User,
+            UserSession,
+            AuthToken,
             DraftSubmission,
             Reimbursement,
             Receipt,

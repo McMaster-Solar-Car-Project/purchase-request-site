@@ -1,5 +1,3 @@
-import os
-import re
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -77,46 +75,7 @@ class Settings(BaseSettings):
     )
 
     public_origin: str = Field(default="https://localhost", alias="PUBLIC_ORIGIN")
-    firebase_project_id: str = Field(default="", alias="FIREBASE_PROJECT_ID")
-    firebase_api_key: str = Field(default="", alias="FIREBASE_API_KEY")
-    firebase_browser_emulator: str = Field(
-        default="", alias="FIREBASE_BROWSER_EMULATOR"
-    )
-
-    def require_firebase(self) -> None:
-        # The Admin SDK trusts unsigned tokens whenever this process variable is set.
-        host = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "")
-        if (
-            not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", self.firebase_project_id)
-            or not self.firebase_api_key
-        ):
-            raise ValueError("Set FIREBASE_PROJECT_ID and FIREBASE_API_KEY")
-        if self.is_testing:
-            if not (
-                self.firebase_project_id.startswith("demo-")
-                and urlsplit(self.database_url).hostname
-                in {None, "postgres", "127.0.0.1", "localhost", "::1"}
-                and re.fullmatch(r"(firebase|127[.]0[.]0[.]1|localhost):[0-9]+", host)
-                and re.fullmatch(
-                    r"http://(127[.]0[.]0[.]1|localhost):[0-9]+",
-                    self.firebase_browser_emulator,
-                )
-            ):
-                raise ValueError(
-                    "Testing requires a local database, the FIREBASE Auth emulator and a demo project"
-                )
-        elif (
-            host
-            or self.firebase_browser_emulator
-            or self.firebase_project_id.startswith("demo-")
-        ):
-            raise ValueError(
-                "Production requires FIREBASE credentials and forbids emulators"
-            )
-        elif self.google_settings_project_id != self.firebase_project_id:
-            raise ValueError(
-                "GOOGLE_SETTINGS__PROJECT_ID must match FIREBASE_PROJECT_ID"
-            )
+    gmail_oauth: SecretStr = Field(default=SecretStr(""), alias="GMAIL_OAUTH_JSON")
 
     google_sheet_id: str = Field(default="", alias="GOOGLE_SHEET_ID")
     google_drive_folder_id: str = Field(
@@ -131,7 +90,6 @@ class Settings(BaseSettings):
         default=SecretStr(""), alias="DRIVE_SERVICE_ACCOUNT_JSON"
     )
     drive_oauth: SecretStr = Field(default=SecretStr(""), alias="DRIVE_OAUTH_JSON")
-    gmail_oauth: SecretStr = Field(default=SecretStr(""), alias="GMAIL_OAUTH_JSON")
 
     google_settings_project_id: str = Field(
         default="", alias="GOOGLE_SETTINGS__PROJECT_ID"
@@ -151,6 +109,17 @@ class Settings(BaseSettings):
     google_settings_client_x509_cert_url: str = Field(
         default="", alias="GOOGLE_SETTINGS__CLIENT_X509_CERT_URL"
     )
+
+    def require_test_database(self) -> None:
+        # Testing enables the multipart harness without a saved review.
+        if self.is_testing and urlsplit(self.database_url).hostname not in {
+            None,
+            "postgres",
+            "127.0.0.1",
+            "localhost",
+            "::1",
+        }:
+            raise ValueError("Testing requires a local database")
 
     def prepare_sessions_root(self) -> None:
         """Test creation, writing and removal as the app user."""

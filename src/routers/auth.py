@@ -1,114 +1,280 @@
-"""Exchange a fresh Firebase sign-in for a CSRF-protected site session."""
+"""Local email/password sign-in, password resets and account settings."""
 
-import secrets
-
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Query, Request
+from fastapi.responses import RedirectResponse
 from limits import RateLimitItemPerHour
-from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from src.core.identity import normalize_email
 from src.core.logging_utils import LOGIN_SUCCEEDED, log_user_activity
-from src.core.settings import get_settings
-from src.db.schema import User, get_db
+from src.db.schema import get_db
 from src.routers.utils import Principal, current_member, limiter, templates
-from src.services import accounts
-from src.services.reset_email import deliver_reset
+from src.services import accounts, reset_email
 
 router = APIRouter(tags=["auth"])
 
+NOTICES = {
+    "password_updated": "Password updated. Sign in with your new password.",
+}
 
-def page(request: Request, email: str = ""):
-    settings = get_settings()
+
+def _account_page(
+    request: Request,
+    *,
+    login_email: str = "",
+    email_value: str = "",
+    error: str = "",
+    notice: str = "",
+    status_code: int = 200,
+):
     return templates.TemplateResponse(
         request=request,
         name="account.html",
         context={
-            "login_email": email,
-            "project": settings.firebase_project_id,
-            "api_key": settings.firebase_api_key,
-            "club_email": settings.is_production and bool(settings.gmail_oauth),
-            "emulator": settings.firebase_browser_emulator
-            if settings.is_testing
-            else "",
+            "login_email": login_email,
+            "email_value": email_value or login_email,
+            "error": error,
+            "notice": notice,
         },
+        status_code=status_code,
     )
 
 
 @router.get("/login")
-def login_page(request: Request):
-    return page(request)
+def login_page(request: Request, notice: str | None = None):
+    return _account_page(request, notice=NOTICES.get(notice or "", ""))
+
+
+@router.post("/login")
+@limiter.limit("30/minute")
+def login(
+    request: Request,
+    email: str = Form(default="", max_length=254),
+    password: str = Form(default="", max_length=256),
+    db: Session = Depends(get_db),
+):
+    user = accounts.authenticate_password(db, email, password)
+    if user is None or not user.login_email:
+        # Clear any existing session when a sign-in attempt fails.
+        accounts.delete_session(db, request.session.get("sid"))
+        db.commit()
+        request.session.clear()
+        return _account_page(
+            request,
+            email_value=email.strip(),
+            error="Incorrect email or password.",
+            status_code=401,
+        )
+    accounts.delete_session(db, request.session.get("sid"))
+    raw_sid, session = accounts.create_session(db, user.id)
+    db.commit()
+    request.session.clear()
+    request.session.update(sid=raw_sid, csrf=session.csrf_token)
+    log_user_activity(LOGIN_SUCCEEDED, user.login_email)
+    return RedirectResponse("/home", status_code=303)
 
 
 @router.get("/account")
 def account_page(request: Request, account: Principal = Depends(current_member)):
-    return page(request, account.login_email)
+    return _account_page(request, login_email=account.login_email)
+
+
+@router.post("/account")
+@limiter.limit("15/minute")
+def update_password(
+    request: Request,
+    tasks: BackgroundTasks,
+    current_password: str = Form(default="", max_length=256),
+    new_password: str = Form(default="", max_length=256),
+    db: Session = Depends(get_db),
+    account: Principal = Depends(current_member),
+):
+    try:
+        updated = accounts.change_password(
+            db, account.id, current_password, new_password
+        )
+    except accounts.AccountError as exc:
+        return _account_page(
+            request,
+            login_email=account.login_email,
+            error=str(exc),
+            status_code=422,
+        )
+    if not updated:
+        return _account_page(
+            request,
+            login_email=account.login_email,
+            error="Incorrect current password.",
+            status_code=401,
+        )
+    db.commit()
+    request.session.clear()
+    tasks.add_task(reset_email.notify_password_change, account.login_email)
+    return RedirectResponse("/login?notice=password_updated", status_code=303)
+
+
+@router.get("/forgot-password")
+def forgot_password_page(request: Request, email: str = ""):
+    return templates.TemplateResponse(
+        request=request,
+        name="forgot_password.html",
+        context={
+            "email_value": email.strip(),
+            "mail_enabled": reset_email.mail_available(),
+            "sent": False,
+            "error": "",
+        },
+    )
 
 
 @router.post("/password-reset")
 @limiter.limit("10/minute")
 def password_reset(
-    request: Request, tasks: BackgroundTasks, email: str = Form(max_length=254)
+    request: Request,
+    tasks: BackgroundTasks,
+    email: str = Form(default="", max_length=254),
 ):
-    try:
-        grant = get_settings().gmail_grant
-    except ValueError:
-        grant = None
-    if not grant:
-        return Response(status_code=503)
     address = normalize_email(email)
+    if not reset_email.mail_available():
+        return templates.TemplateResponse(
+            request=request,
+            name="forgot_password.html",
+            context={
+                "email_value": email.strip(),
+                "mail_enabled": False,
+                "sent": False,
+                "error": "Email is unavailable. Please contact a club officer.",
+            },
+            status_code=503,
+        )
     if address:
         if not limiter.limiter.hit(RateLimitItemPerHour(3), "password-reset", address):
-            return Response(status_code=429)
-        tasks.add_task(deliver_reset, grant, address)
-    return Response(status_code=202)
-
-
-@router.post("/login")
-@limiter.limit("30/minute")
-def login(request: Request, db: Session = Depends(get_db)):
-    try:
-        identity = accounts.authenticate(request)
-        user_id, version = accounts.authorize(db, identity)
-    except HTTPException as exc:
-        if "user_id" in request.session:
-            request.session.clear()
-        return JSONResponse({"error": "sign_in_failed"}, status_code=exc.status_code)
-    request.session.clear()
-    request.session.update(
-        user_id=user_id,
-        version=version,
-        uid=identity.subject,
-        auth_time=identity.auth_time,
-        csrf=secrets.token_urlsafe(32),
+            return templates.TemplateResponse(
+                request=request,
+                name="forgot_password.html",
+                context={
+                    "email_value": email.strip(),
+                    "mail_enabled": True,
+                    "sent": False,
+                    "error": "Too many requests. Please wait and try again later.",
+                },
+                status_code=429,
+            )
+        tasks.add_task(reset_email.deliver_reset, address)
+    return templates.TemplateResponse(
+        request=request,
+        name="forgot_password.html",
+        context={
+            "email_value": email.strip(),
+            "mail_enabled": True,
+            "sent": True,
+            "error": "",
+        },
+        status_code=202,
     )
-    log_user_activity(LOGIN_SUCCEEDED, identity.email)
-    return Response(status_code=204)
+
+
+@router.get("/set-password")
+def set_password_page(
+    request: Request,
+    token: str = Query(default="", max_length=128),
+    db: Session = Depends(get_db),
+):
+    loaded = accounts.lookup_auth_token(db, token)
+    if loaded is None:
+        return templates.TemplateResponse(
+            request=request,
+            name="set_password.html",
+            context={"valid": False, "error": ""},
+            status_code=400,
+        )
+    token_row, user = loaded
+    return templates.TemplateResponse(
+        request=request,
+        name="set_password.html",
+        context={
+            "valid": True,
+            "token": token,
+            "login_email": user.login_email,
+            "purpose": token_row.purpose,
+            "error": "",
+        },
+    )
+
+
+@router.post("/set-password")
+@limiter.limit("15/minute")
+def set_password_submit(
+    request: Request,
+    tasks: BackgroundTasks,
+    token: str = Form(default="", max_length=128),
+    password: str = Form(default="", max_length=256),
+    confirm_password: str = Form(default="", max_length=256),
+    db: Session = Depends(get_db),
+):
+    loaded = accounts.lookup_auth_token(db, token)
+    if loaded is None:
+        return templates.TemplateResponse(
+            request=request,
+            name="set_password.html",
+            context={"valid": False, "error": ""},
+            status_code=400,
+        )
+    token_row, pending_user = loaded
+    if password != confirm_password:
+        return templates.TemplateResponse(
+            request=request,
+            name="set_password.html",
+            context={
+                "valid": True,
+                "token": token,
+                "login_email": pending_user.login_email,
+                "purpose": token_row.purpose,
+                "error": "Passwords do not match.",
+            },
+            status_code=422,
+        )
+    try:
+        user = accounts.consume_auth_token_and_set_password(db, token, password)
+    except accounts.AccountError as exc:
+        return templates.TemplateResponse(
+            request=request,
+            name="set_password.html",
+            context={
+                "valid": True,
+                "token": token,
+                "login_email": pending_user.login_email,
+                "purpose": token_row.purpose,
+                "error": str(exc),
+            },
+            status_code=422,
+        )
+    if user is None or not user.login_email:
+        return templates.TemplateResponse(
+            request=request,
+            name="set_password.html",
+            context={"valid": False, "error": ""},
+            status_code=400,
+        )
+    accounts.delete_session(db, request.session.get("sid"))
+    request.session.clear()
+    if token_row.purpose == "reset":
+        address = user.login_email
+        db.commit()
+        tasks.add_task(reset_email.notify_password_change, address)
+        return RedirectResponse("/login?notice=password_updated", status_code=303)
+    raw_sid, session = accounts.create_session(db, user.id)
+    db.commit()
+    request.session.update(sid=raw_sid, csrf=session.csrf_token)
+    log_user_activity(LOGIN_SUCCEEDED, user.login_email)
+    return RedirectResponse("/home", status_code=303)
 
 
 @router.post("/logout")
 def logout(request: Request, db: Session = Depends(get_db)):
-    uid = request.session.get("uid")
-    if uid:
-        # Invalidate even copied site cookies when the provider is unreachable.
-        changed = db.scalar(
-            update(User)
-            .where(
-                User.id == request.session["user_id"],
-                User.firebase_uid == uid,
-                User.session_version == request.session["version"],
-            )
-            .values(session_version=User.session_version + 1)
-            .returning(User.id)
-        )
+    sid = request.session.get("sid")
+    if isinstance(sid, str):
+        accounts.delete_session(db, sid)
         db.commit()
-        if changed is not None:
-            try:
-                with accounts.provider() as api:
-                    api.revoke_refresh_tokens(uid)
-            except HTTPException:
-                # The browser uses in-memory Firebase auth and already signed out.
-                pass
     request.session.clear()
     return RedirectResponse("/login", status_code=303)

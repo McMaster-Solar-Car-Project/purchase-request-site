@@ -22,7 +22,6 @@ GRANT = GmailGrant(
     client_secret="secret",
     refresh_token="refresh",
 )
-LINK = "https://demo-purchase.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=private-link"
 
 
 @pytest.mark.parametrize("selected", ["club@example.org", "wrong@example.org"])
@@ -64,7 +63,7 @@ def test_gmail_consent_checks_identity_and_permissions(tmp_path, monkeypatch, se
         authorize_google.authorize(*args)
 
 
-def test_message_uses_only_approved_recipient_and_firebase_link(monkeypatch):
+def test_gmail_sends_only_to_intended_member(monkeypatch):
     http = reset_email.GoogleHttp(AnonymousCredentials())
     send = Mock(
         return_value=(
@@ -72,9 +71,13 @@ def test_message_uses_only_approved_recipient_and_firebase_link(monkeypatch):
             b'{"id":"ok"}',
         )
     )
+    monkeypatch.setattr(
+        reset_email, "get_settings", lambda: SimpleNamespace(gmail_grant=GRANT)
+    )
     monkeypatch.setattr(http.http, "_conn_request", send)
     monkeypatch.setattr(reset_email, "GoogleHttp", lambda _credentials: http)
-    reset_email.send_message(GRANT, "member@example.org", LINK)
+    with reset_email.gmail_sender() as sender:
+        sender("member@example.org", "McMaster Solar Car", "Test message")
     send.assert_called_once()
     _, url, method, body, *_ = send.call_args.args
     assert method == "POST" and urlsplit(url).path == "/gmail/v1/users/me/messages/send"
@@ -84,17 +87,4 @@ def test_message_uses_only_approved_recipient_and_firebase_link(monkeypatch):
     assert msg["To"] == "member@example.org"
     assert GRANT.email in msg["From"]
     assert "McMaster Solar Car" in msg["Subject"]
-    assert msg.get_content().count(LINK) == 1
-
-
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        "http://example.org",
-        LINK.replace(".com/", ".com.example.org/"),
-        LINK.replace("resetPassword", "verifyEmail"),
-    ],
-)
-def test_wrong_link_cannot_be_sent(invalid):
-    with pytest.raises(ValueError, match="Unexpected Firebase"):
-        reset_email.send_message(GRANT, "member@example.org", invalid)
+    assert msg.get_content().strip() == "Test message"

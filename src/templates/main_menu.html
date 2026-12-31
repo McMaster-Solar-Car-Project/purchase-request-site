@@ -38,6 +38,12 @@
             <span class="main-menu-action__copy">Update your contact details, signature or void cheque.</span>
         </a>
         {% endif %}
+        {% if is_admin %}
+        <a href="/admin/members" class="main-menu-action">
+            <span class="main-menu-action__title">Admin dashboard</span>
+            <span class="main-menu-action__copy">Invite members, reset passwords and check Finance deliveries.</span>
+        </a>
+        {% endif %}
     </nav>
 </main>
 {% endblock %}

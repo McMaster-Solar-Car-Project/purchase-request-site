@@ -77,7 +77,7 @@ def assert_current(db):
     with db.connect() as conn:
         assert conn.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalars().all() == ["0007_firebase"]
+        ).scalars().all() == ["0008_local_auth"]
     command.check(CONFIG)
 
 
@@ -94,13 +94,15 @@ def test_verified_adoption_and_repeat(legacy):
     command.upgrade(CONFIG, "head")
     command.upgrade(CONFIG, "head")
     with legacy.connect() as conn:
-        assert conn.scalar(sa.select(User.firebase_uid)) is None
+        assert conn.scalar(sa.select(User.password_hash)) is None
         assert not conn.scalar(sa.select(User.enabled))
-        assert conn.scalar(sa.select(User.session_version)) == 2
+        assert conn.scalar(sa.select(User.session_version)) == 3
     assert not sa.inspect(legacy).has_table("account_links")
-    assert {"password", "password_hash", "email_verified"}.isdisjoint(
+    assert {"password", "firebase_uid", "email_verified"}.isdisjoint(
         column["name"] for column in sa.inspect(legacy).get_columns("users")
     )
+    assert sa.inspect(legacy).has_table("user_sessions")
+    assert sa.inspect(legacy).has_table("auth_tokens")
     assert_current(legacy)
     assert rows(legacy) == before
 
@@ -124,7 +126,7 @@ def test_restored_status_check(legacy):
 def test_deployed_directory_and_lagging_sequence(legacy):
     from sqlalchemy.orm import Session
 
-    from src.services.accounts import Identity, authorize
+    from src.services.accounts import invite_member
 
     with legacy.begin() as conn:
         conn.exec_driver_sql("""
@@ -139,17 +141,11 @@ def test_deployed_directory_and_lagging_sequence(legacy):
     assert_current(legacy)
     assert rows(legacy)[:2] == before
     with Session(legacy) as db:
-        assert authorize(db, Identity("user_old", 10, "new@example.org", 427)) == (
-            427,
-            2,
-        )
         old = db.get_one(User, 427)
         assert old.role == "lead" and old.created_at and old.updated_at is None
-        assert authorize(db, Identity("user_new", 10, "other@example.org", "new")) == (
-            428,
-            1,
-        )
-        assert db.get_one(User, 428).role == "member"
+        invited, _token = invite_member(db, "other@example.org")
+        db.commit()
+        assert invited.id == 428 and invited.role == "member"
     assert rows(legacy)[1] == before[1]
 
 
@@ -214,7 +210,7 @@ def test_shared_legacy_credentials_and_ambiguous_contacts_require_club_invite(le
         assert not conn.scalar(
             sa.select(sa.func.count())
             .select_from(User)
-            .where(User.enabled | User.firebase_uid.is_not(None))
+            .where(User.enabled | User.password_hash.is_not(None))
         )
         assert (
             conn.scalar(
@@ -227,57 +223,42 @@ def test_shared_legacy_credentials_and_ambiguous_contacts_require_club_invite(le
     assert rows(legacy) == before
 
 
-def test_concurrent_first_sign_ins_share_one_profile(db):
+@pytest.mark.parametrize("purpose", ["invite", "reset"])
+def test_concurrent_token_redemption_succeeds_once(legacy, purpose):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
     from sqlalchemy.orm import Session
 
-    from src.services.accounts import Identity, authorize
+    from src.services.accounts import (
+        consume_auth_token_and_set_password,
+        create_auth_token,
+    )
 
     command.upgrade(CONFIG, "head")
-    barrier = Barrier(2)
-    identity = Identity("console-user", 10, "new@example.org", "new")
+    with Session(legacy) as session:
+        user = session.get_one(User, 427)
+        user.enabled = True
+        if purpose == "reset":
+            user.password_hash = "old"
+        token = create_auth_token(session, user.id, purpose)
+        session.commit()
 
-    def login():
-        with Session(db) as session:
-            barrier.wait(timeout=5)
-            return authorize(session, identity)
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = pool.submit(login), pool.submit(login)
-        assert first.result() == second.result()
-    with Session(db) as session:
-        member = session.scalars(sa.select(User)).one()
-        assert member.firebase_uid == identity.subject and member.enabled
-
-
-def test_concurrent_approvals_bind_only_once(legacy):
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Barrier
-
-    from fastapi import HTTPException
-    from sqlalchemy.orm import Session
-
-    from src.services.accounts import Identity, authorize
-
-    command.upgrade(CONFIG, "head")
     barrier = Barrier(2)
 
-    def link(number):
+    def redeem(suffix):
         with Session(legacy) as session:
-            identity = Identity(f"user_{number}", 10, "test@example.org", 427)
             barrier.wait(timeout=5)
-            try:
-                return authorize(session, identity)
-            except HTTPException as exc:
-                assert exc.status_code == 403
-                return None
+            result = consume_auth_token_and_set_password(
+                session, token, f"ValidPass{suffix}!"
+            )
+            session.commit()
+            return result is not None
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        outcomes = list(pool.map(link, range(2)))
-    assert outcomes.count((427, 2)) == 1
-    assert outcomes.count(None) == 1
+        outcomes = list(pool.map(redeem, range(2)))
+    assert outcomes.count(True) == 1
+    assert outcomes.count(False) == 1
 
 
 def test_existing_queue_unchanged_by_running_drafts(legacy):
@@ -315,7 +296,7 @@ def test_existing_queue_unchanged_by_running_drafts(legacy):
         assert not conn.execute(sa.select(ClaimDraft)).all()
 
 
-def test_firebase_cutover_from_populated_account_schema(legacy):
+def test_local_auth_cutover_from_populated_account_schema(legacy):
     command.upgrade(CONFIG, "0004_claim_drafts")
     before = rows(legacy)
     with legacy.begin() as conn:
@@ -331,5 +312,143 @@ def test_firebase_cutover_from_populated_account_schema(legacy):
     assert not sa.inspect(legacy).has_table("account_links")
     with legacy.connect() as conn:
         assert conn.execute(
-            sa.select(User.id, User.session_version, User.enabled, User.firebase_uid)
-        ).one() == (427, 8, False, None)
+            sa.select(User.id, User.session_version, User.enabled, User.password_hash)
+        ).one() == (427, 9, False, None)
+
+
+def test_firebase_directory_reactivation_is_explicit_and_keeps_owner(legacy):
+    from sqlalchemy.orm import Session
+
+    from src.services import accounts
+
+    command.upgrade(CONFIG, "0007_firebase")
+    with legacy.begin() as conn:
+        conn.exec_driver_sql("""
+            UPDATE users SET enabled=true, role='admin', firebase_uid='purchase:427',
+                login_email=' Officer@Example.org ' WHERE id=427
+        """)
+        conn.exec_driver_sql("""
+            INSERT INTO users(name, email, personal_email, team, address, login_email)
+            VALUES ('A','a@example.org','','','','duplicate@example.org'),
+                   ('B','b@example.org','','','','DUPLICATE@example.org')
+        """)
+    before = rows(legacy)
+    command.upgrade(CONFIG, "head")
+    command.upgrade(CONFIG, "head")
+    assert_current(legacy)
+    assert rows(legacy) == before
+    with Session(legacy) as db:
+        user = db.get_one(User, 427)
+        assert user.role == "member" and not user.enabled
+        assert user.login_email == "officer@example.org"
+        assert db.scalars(sa.select(User.login_email).where(User.id != 427)).all() == [
+            None,
+            None,
+        ]
+        with pytest.raises(accounts.AccountError):
+            accounts.create_member_reset_token(db, user.id)
+        accounts.set_member_enabled(db, user.id, True)
+        _, token = accounts.create_member_reset_token(db, user.id)
+        db.commit()
+        activated = accounts.consume_auth_token_and_set_password(
+            db, token, "SyntheticFirstLogin"
+        )
+        assert activated and activated.id == 427
+        db.commit()
+        member = accounts.authenticate_password(
+            db, "officer@example.org", "SyntheticFirstLogin"
+        )
+        assert member and member.id == 427
+    assert rows(legacy) == before
+
+
+def test_two_simultaneous_demotions_keep_an_admin(db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy.orm import Session
+
+    from src.services import accounts
+
+    command.upgrade(CONFIG, "head")
+    with Session(db) as session:
+        ids = []
+        for address in ("first@example.org", "second@example.org"):
+            user, _ = accounts.invite_member(session, address)
+            user.role = "admin"
+            user.password_hash = "synthetic"
+            ids.append(user.id)
+        session.commit()
+    barrier = Barrier(2)
+
+    def demote(member_id):
+        with Session(db) as session:
+            barrier.wait(timeout=5)
+            try:
+                accounts.set_member_role(session, member_id, "member")
+                session.commit()
+                return True
+            except accounts.AccountError:
+                return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(demote, ids)) == [False, True]
+    with Session(db) as session:
+        assert session.scalars(
+            sa.select(User.role).where(User.role == "admin")
+        ).all() == ["admin"]
+
+
+@pytest.mark.parametrize("change", ["profile", "password", "disable_then_enable"])
+def test_login_does_not_lock_during_hash_or_accept_revoked_credentials(
+    db, monkeypatch, change
+):
+    from sqlalchemy.orm import Session
+
+    from src.services import accounts
+
+    command.upgrade(CONFIG, "head")
+    address = "login@example.org"
+    with Session(db) as session:
+        user, invite = accounts.invite_member(session, address)
+        member_id = user.id
+        accounts.consume_auth_token_and_set_password(
+            session, invite, "OriginalPassphrase"
+        )
+        reset = accounts.create_auth_token(session, member_id, "reset")
+        session.commit()
+
+    verify = accounts._verify_hash
+
+    def during_verification(encoded, candidate):
+        # A second connection must be able to write before verification finishes.
+        with Session(db) as writer:
+            member = writer.scalars(
+                sa.select(User).where(User.id == member_id).with_for_update(nowait=True)
+            ).one()
+            if change == "profile":
+                member.name = "Updated"
+            elif change == "password":
+                assert accounts.consume_auth_token_and_set_password(
+                    writer, reset, "NewPassphrase"
+                )
+            else:
+                accounts.set_member_enabled(writer, member_id, False)
+                accounts.set_member_enabled(writer, member_id, True)
+            writer.commit()
+        return verify(encoded, candidate)
+
+    with Session(db) as reader:
+        original = reader.get_one(User, member_id)
+        with monkeypatch.context() as patch:
+            patch.setattr(accounts, "_verify_hash", during_verification)
+            result = accounts.authenticate_password(
+                reader, address, "OriginalPassphrase"
+            )
+        if change == "profile":
+            assert result is original and result.name == "Updated"
+        else:
+            assert result is None
+        reader.commit()
+        if change == "password":
+            assert accounts.authenticate_password(reader, address, "NewPassphrase")

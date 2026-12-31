@@ -59,6 +59,28 @@ if [[ "$mode" == prepare ]]; then
     exit 0
 fi
 if [[ "$mode" == deploy ]]; then
+    # Run short checks sequentially before draining either service.
+    # Neither check starts a second server or sends a request to Google.
+    run worker python -c 'from src.services.finance import Finance; Finance().close()'
+    run app python -c '
+import os
+import sys
+from sqlalchemy import inspect
+from src.core.settings import get_settings
+from src.db.schema import engine
+if str(get_settings().sessions_root.resolve()) != sys.argv[1]:
+    raise SystemExit("Private file path changed. Back up and verify the volume first.")
+get_settings().prepare_sessions_root()
+db = inspect(engine)
+cols = {c["name"] for c in db.get_columns("users")}
+if get_settings().gmail_grant is None:
+    raise SystemExit("Configure GMAIL_OAUTH_JSON for invitations and account recovery.")
+if not db.has_table("reimbursements") or not (
+    ("password_hash" in cols and db.has_table("auth_tokens") and db.has_table("user_sessions")) or
+    ("firebase_uid" in cols and os.getenv("LOCAL_AUTH_CUTOVER") == "0008_local_auth")
+):
+    raise SystemExit("Account cutover requires maintenance and a verified backup.")
+' "$root"
     mkdir "$release/before"
     cp docker-compose.yml image-tag "$release/before/"
 fi
@@ -89,8 +111,8 @@ start_service() {
     return 1
 }
 
-# On this 1 GB host there is no room for migration containers alongside
-# the web and delivery processes. Drain both before running one-offs.
+# Only drain for the migration and replacement. On this 1 GB host the old
+# and new web and delivery processes cannot run side by side.
 recover() {
     trap - EXIT
     echo "Release failed. Checking the previous build against the database." >&2
@@ -114,21 +136,6 @@ fi
 trap recover EXIT
 docker stop -t 300 "$worker" "$app"
 if [[ "$mode" == deploy ]]; then
-    run worker python -c 'from src.services.finance import Finance; Finance().close()'
-    run app python -c '
-import sys
-from sqlalchemy import inspect
-from src.core.settings import get_settings
-from src.db.schema import engine
-from src.services.accounts import firebase_app
-firebase_app()
-if str(get_settings().sessions_root.resolve()) != sys.argv[1]:
-    raise SystemExit("Private file path changed. Back up and verify the volume first.")
-get_settings().prepare_sessions_root()
-db = inspect(engine)
-if not db.has_table("reimbursements") or "firebase_uid" not in {c["name"] for c in db.get_columns("users")}:
-    raise SystemExit("Account cutover requires maintenance and a verified backup.")
-' "$root"
     run app alembic upgrade head
 else
     run app python -c 'from src.db.schema import check_database; check_database()'

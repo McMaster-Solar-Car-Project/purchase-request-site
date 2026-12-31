@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% set member_page = "admin" %}
+{% from "_components.html" import delivery, notice %}
+{% block title %}Admin: Deliveries | Purchase requests{% endblock %}
+{% block body %}
+<main class="app-shell admin-shell">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">Club administration</p>
+            <h1>Finance deliveries</h1>
+        </div>
+        <nav class="admin-tabs" aria-label="Admin sections">
+            <a href="/admin/members" class="button button--secondary">Members</a>
+            <a href="/admin/deliveries" class="button button--primary" aria-current="page">Deliveries</a>
+        </nav>
+    </header>
+
+    {% if flash %}{{ notice(flash.message, flash.kind) }}{% endif %}
+
+    <section class="admin-list" aria-label="Recent deliveries">
+        {% for item in records %}
+        <article class="app-card admin-member-row">
+            <div class="admin-member-info">
+                <div class="admin-member-title">
+                    <h3>{{ item.claimant }} · ${{ item.total }} CAD</h3>
+                    {{ delivery(item.status) }}
+                </div>
+                <p class="admin-member-meta">
+                    <span class="reference">Ref <span>{{ item.reference }}</span></span>
+                    <span>{{ item.date }} (Toronto)</span>
+                    <span>Attempts: {{ item.attempts }}</span>
+                </p>
+                {% if item.last_error %}
+                <p class="text-danger">Last error: {{ item.last_error }}</p>
+                {% endif %}
+                {% if item.unresolved %}
+                <p class="muted-copy">
+                    Unresolved step(s): {{ item.unresolved | join(", ") }}. Reconcile from the worker container first:
+                    <code>python -m src.delivery_admin reconcile {{ item.reference }} --actor you --reason "check Drive/Sheets"</code>
+                </p>
+                {% endif %}
+            </div>
+            <div class="admin-member-actions">
+                {% if item.can_resume %}
+                <form method="post" action="/admin/deliveries/{{ item.reference }}/resume">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="reason" value="Resumed from admin dashboard">
+                    <button type="submit" class="button button--primary">Retry delivery</button>
+                </form>
+                {% endif %}
+            </div>
+        </article>
+        {% else %}
+        <div class="app-card status-card">
+            <h2>No submissions yet</h2>
+            <p class="subtitle">Submitted claims and their Finance delivery status will appear here.</p>
+        </div>
+        {% endfor %}
+    </section>
+</main>
+{% endblock %}
