@@ -64,9 +64,12 @@ def test_missing_profile_stops_submission_before_delivery(pipeline, site):
 
 
 def test_success_uses_signed_in_profile(pipeline):
-    spoofed = {"id": str(uuid4()), "invoices": [invoice()], "name": "Spoofed Name"}
+    spoofed = {"invoices": [invoice()], "name": "Spoofed Name"}
     assert (
-        pipeline.client.post(BASE, json=spoofed, headers=headers(0)).status_code == 422
+        pipeline.client.put(
+            f"{BASE}/{uuid4()}", json=spoofed, headers=headers(0)
+        ).status_code
+        == 422
     )
     assert pipeline.submit(invoice()) == "received"
     user, invoices, folder = pipeline.purchase.call_args.args

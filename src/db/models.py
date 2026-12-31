@@ -275,4 +275,5 @@ class ClaimDraft(Base):
     invoices: Mapped[list[dict]] = mapped_column(JSON)
     attachments: Mapped[list[dict]] = mapped_column(JSON)
     review_hash: Mapped[str | None] = mapped_column(String(64))
+    last_write: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))
     __mapper_args__ = {"version_id_col": revision, "version_id_generator": False}

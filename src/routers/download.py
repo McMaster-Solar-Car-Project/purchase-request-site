@@ -44,7 +44,7 @@ def report_by_reference(
     content = verified_report(report)
     if not report or content is None:
         return Response(
-            "Report unavailable. Give Finance your reference.",
+            "Report unavailable.",
             503,
             headers={"Cache-Control": "no-store"},
             media_type="text/plain",

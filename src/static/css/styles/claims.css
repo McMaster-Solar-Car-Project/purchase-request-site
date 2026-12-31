@@ -230,7 +230,6 @@
 }
 .history-row h2 { font-size: 1.125rem; }
 .reference { margin-top: 0.5rem; }
-.reference span { display: block; font: 0.875rem var(--font-mono); color: var(--ink); user-select: all; }
 .delivery { color: var(--accent); font-weight: 600; }
 .delivery small { display: block; }
 

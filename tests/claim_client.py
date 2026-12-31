@@ -6,8 +6,18 @@ from uuid import uuid4
 BASE = "/api/drafts"
 
 
-def headers(revision=1):
-    return {"X-CSRF-Token": "test-csrf", "If-Match": str(revision)}
+def headers(revision=1, operation_id=None):
+    return {
+        "X-CSRF-Token": "test-csrf",
+        "If-Match": str(revision),
+        "Idempotency-Key": operation_id or str(uuid4()),
+    }
+
+
+def save_draft(client, path, revision, *invoices, operation_id=None):
+    return client.put(
+        path, json={"invoices": invoices}, headers=headers(revision, operation_id)
+    )
 
 
 def item(row=1, **fields):
@@ -33,12 +43,10 @@ def invoice(**fields):
 
 def review_draft(client, *invoices, key=None, files=None):
     key = key or str(uuid4())
-    result = client.post(
-        BASE, json={"id": key, "invoices": invoices}, headers=headers(0)
-    )
+    path = f"{BASE}/{key}"
+    result = save_draft(client, path, 0, *invoices)
     if result.status_code != 200:
         return result
-    path = f"{BASE}/{key}"
     for purchase in invoices:
         evidence = files
         if evidence is None:

@@ -1,14 +1,7 @@
-import { mutation, request } from "./api.js";
+import { request, saveDraft } from "./api.js";
 import { render, refresh, values } from "./forms.js";
 
 const $ = id => document.getElementById(id);
-
-// Compare fields by name. DOM order differs from the server's JSON field order.
-function sameValues(sent, saved) {
-    if (sent === null || typeof sent !== "object") return sent === saved;
-    return saved && Object.keys(sent).length === Object.keys(saved).length
-        && Object.entries(sent).every(([key, value]) => sameValues(value, saved[key]));
-}
 
 export class DashboardAutosave {
     dirty = new Set();
@@ -73,21 +66,18 @@ export class DashboardAutosave {
     async drain() {
         while (this.pending || this.dirty.size) {
             if (!this.pending) {
-                const card = this.dirty.values().next().value;
-                this.dirty.delete(card);
-                const purchase = values(card);
-                const save = mutation(`/invoices/${purchase.id}`, "PUT", purchase, (saved, draft) =>
-                    sameValues(draft.invoices.map(p => p.id === purchase.id ? purchase : p), saved.invoices)
-                    && sameValues(draft.attachments, saved.attachments));
-                // Typing during a save queues a separate edit behind this one.
-                this.pending = { card, save };
+                const cards = this.dirty;
+                this.dirty = new Set();
+                const edits = new Map(Array.from(cards, card => [card.dataset.id, values(card)]));
+                const invoices = this.state.invoices.map(p => edits.get(p.id) ?? p);
+                this.pending = { cards, save: saveDraft(this.state, invoices) };
             }
             try {
-                this.state = await this.pending.save(this.state);
+                this.state = await this.pending.save();
                 this.pending = null;
             } catch (error) {
                 if ([400, 422].includes(error.status)) {
-                    this.dirty.add(this.pending.card);
+                    for (const card of this.pending.cards) this.dirty.add(card);
                     this.pending = null;
                 }
                 this.error = error;

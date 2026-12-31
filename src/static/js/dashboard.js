@@ -1,5 +1,5 @@
 import { DashboardAutosave } from "./dashboard/autosave.js";
-import { mutation, request, digest, canUpload } from "./dashboard/api.js";
+import { mutation, request, saveDraft, digest, canUpload } from "./dashboard/api.js";
 import { currency, errors, review } from "./dashboard/forms.js";
 
 const $ = id => document.getElementById(id);
@@ -13,24 +13,28 @@ editor.run(async () => {
     editor.show(await request());
 });
 
-function change(save, open, focus) {
+function change(prepare, open, focus) {
+    let save;
     editor.run(async () => {
-        const state = await save(editor.state);
+        // Build the edit after any outstanding autosave has finished.
+        save ??= prepare(editor.state);
+        const state = await save();
         editor.show(state, open);
         return open ? cardFor(open)?.querySelector(focus || "summary") : $("add");
     });
 }
 
+function editInvoices(update, open, focus) {
+    change(draft => saveDraft(draft, update(draft.invoices)), open, focus);
+}
+
 $("add").onclick = () => {
     const purchase = { id: crypto.randomUUID(), items: [row()] };
-    const body = editor.state.id ? purchase : { id: crypto.randomUUID(), invoices: [purchase] };
-    const add = mutation("/invoices", "POST", body,
-        saved => saved.invoices.some(p => p.id === purchase.id));
-    change(add, purchase.id, '[data-field="vendor_name"]');
+    editInvoices(invoices => [...invoices, purchase], purchase.id, '[data-field="vendor_name"]');
 };
 $("discard").onclick = () => {
     if (confirm("Discard this entire saved draft? Submitted claims will stay in your history.")) {
-        change(mutation("", "DELETE"));
+        change(draft => mutation(draft, "", "DELETE"));
     }
 };
 
@@ -52,36 +56,32 @@ list.addEventListener("click", event => {
     if (!button) return;
     const card = button.closest("details");
     const id = card.dataset.id;
-    const path = `/invoices/${id}`;
-    const lines = saved => saved.invoices.find(p => p.id === id)?.items;
+    function editItems(update, focus) {
+        editInvoices(invoices => invoices.map(p =>
+            p.id === id ? { ...p, items: update(p.items) } : p), id, focus);
+    }
     switch (button.dataset.action) {
         case "add-line": {
-            const item = row();
-            const add = mutation(path + "/items", "POST", item,
-                saved => lines(saved)?.some(line => line.id === item.id));
-            change(add, id, '.purchase-line:last-child [data-field="name"]');
+            editItems(items => [...items, row()], '.purchase-line:last-child [data-field="name"]');
             break;
         }
         case "remove-line": {
             if (!confirm("Remove this item?")) return;
             const item = button.closest(".purchase-line").dataset.id;
-            const remove = mutation(path + "/items/" + item, "DELETE", null,
-                saved => lines(saved)?.every(line => line.id !== item));
-            change(remove, id, '[data-action="add-line"]');
+            editItems(items => items.filter(line => line.id !== item), '[data-action="add-line"]');
             break;
         }
         case "remove-file": {
             if (!confirm("Remove this saved file?")) return;
             const kind = button.closest(".evidence").dataset.kind;
             const focus = kind === "proof" && card.querySelector('[data-field=currency]').value === "CAD" ? "receipt" : kind;
-            const remove = mutation(path + "/attachments/" + kind, "DELETE", null,
-                saved => !saved.attachments.some(f => f.invoice_id === id && f.kind === kind));
-            change(remove, id, `[data-kind="${focus}"] input`);
+            change(draft => mutation(draft, `/invoices/${id}/attachments/${kind}`, "DELETE"),
+                id, `[data-kind="${focus}"] input`);
             break;
         }
         case "remove":
             if (confirm("Remove this receipt, its items and attached files?")) {
-                change(mutation(path, "DELETE", null, saved => saved.invoices.every(p => p.id !== id)));
+                editInvoices(invoices => invoices.filter(p => p.id !== id));
             }
             break;
         case "done":
@@ -109,12 +109,9 @@ function upload(area, file) {
             body.append("file", file);
             body.append("size", file.size);
             body.append("sha256", hash);
-            save = mutation(`/invoices/${id}/attachments/${kind}`, "PUT", body, (saved, draft) =>
-                saved.attachments.some(doc => doc.invoice_id === id && doc.kind === kind
-                    && doc.sha256 === hash && doc.size === file.size && doc.name === file.name
-                    && !draft.attachments.some(old => old.id === doc.id)));
+            save = mutation(editor.state, `/invoices/${id}/attachments/${kind}`, "PUT", body);
         }
-        const data = await save(editor.state);
+        const data = await save();
         editor.show(data, id);
         return cardFor(id).querySelector(`[data-kind="${kind}"] input`);
     }, "Retry upload");

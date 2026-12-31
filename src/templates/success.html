@@ -13,7 +13,6 @@
         <div>
             <h2>${{ total }} CAD</h2>
             <p>Received {{ date }} (Toronto time)</p>
-            <p class="reference">Reference <span>{{ receipt.reference }}</span></p>
         </div>
         {{ delivery(receipt.status) }}
         <p>You can close this page. Track delivery in Claim history.</p>
@@ -24,11 +23,8 @@
         {% elif pending %}
         <p>Report pending. Check Claim history later.</p>
         {% else %}
-        <p>Report unavailable. Contact Finance with your reference.</p>
+        <p>Report unavailable.</p>
         {% endif %}
-        <footer class="card-footer">
-            <p>Keep your receipts. For approval or payment questions, give Finance your reference.</p>
-        </footer>
     </section>
 </main>
 {% endblock %}

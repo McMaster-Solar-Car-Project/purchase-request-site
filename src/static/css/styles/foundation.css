@@ -281,8 +281,7 @@ h4 {
 
 .subtitle,
 .field-help,
-.muted-copy,
-.card-footer {
+.muted-copy {
   color: var(--muted);
 }
 

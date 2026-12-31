@@ -77,7 +77,7 @@ def assert_current(db):
     with db.connect() as conn:
         assert conn.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalars().all() == ["0008_local_auth"]
+        ).scalars().all() == ["0009_draft_retries"]
     command.check(CONFIG)
 
 
@@ -86,6 +86,26 @@ def test_empty_and_repeat(db):
     command.upgrade(CONFIG, "head")
     assert_current(db)
     assert rows(db)[:2] == ([], [])
+
+
+def test_draft_retry_migration_preserves_an_existing_review(legacy):
+    from src.db.models import ClaimDraft
+
+    command.upgrade(CONFIG, "0008_local_auth")
+    with legacy.begin() as conn:
+        conn.exec_driver_sql("""
+            INSERT INTO claim_drafts
+                (user_id, id, revision, state, updated_at, invoices, attachments, review_hash)
+            VALUES (427, 'sample', 4, 'active', now(), '[{"vendor_name":"Shop"}]',
+                    '[{"name":"receipt.pdf"}]', 'reviewed')
+        """)
+    command.upgrade(CONFIG, "head")
+    with legacy.connect() as conn:
+        draft = conn.execute(sa.select(ClaimDraft)).one()
+        assert draft.last_write is None and draft.revision == 4
+        assert draft.review_hash == "reviewed"
+        assert draft.invoices == [{"vendor_name": "Shop"}]
+        assert draft.attachments == [{"name": "receipt.pdf"}]
 
 
 def test_verified_adoption_and_repeat(legacy):

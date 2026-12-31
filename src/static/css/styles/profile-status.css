@@ -68,12 +68,6 @@
   font-size: 1.8rem;
 }
 
-.card-footer {
-  border-top: 1px solid var(--line);
-  padding-top: 1rem;
-  font-size: 0.9rem;
-}
-
 .status-card > :is(.notice, .eyebrow, .subtitle) {
   margin: 0;
 }
