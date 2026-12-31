@@ -38,7 +38,7 @@ def test_dashboard_requires_valid_stored_document_headers(site, column, value):
     client.get("/test-login/1")
     page = client.get("/dashboard")
     assert "Complete your profile first" in page.text
-    assert 'id="draft-fields"' not in page.text
+    assert 'id="editor"' not in page.text
 
 
 def legacy(sessions, key, status, age=0):
@@ -51,16 +51,20 @@ def legacy(sessions, key, status, age=0):
         )
 
 
-@pytest.mark.parametrize("status", ["succeeded", "processing", "needs_review"])
-def test_prior_delivery_blocks_even_stale_replays(site, status):
+@pytest.mark.parametrize(
+    "status", ["processing", "succeeded", "needs_review", "rejected"]
+)
+def test_existing_submission_protects_draft_id(site, signed_in_client, status):
     client, sessions = site
-    key = str(uuid4())
-    client.get("/test-login/1")
-    legacy(sessions, key, status, 16)
-    response = review_draft(client, invoice(), key=key)
-    assert response.status_code == 409
-    with sessions() as db:
-        assert db.query(Reimbursement).count() == 0
+    for age in [0] if status == "rejected" else [0, 16]:
+        key = str(uuid4())
+        legacy(sessions, key, status, age)
+        response = client.post(
+            BASE, json={"id": key, "invoices": [invoice()]}, headers=headers(0)
+        )
+        assert response.status_code == (200 if status == "rejected" else 409)
+        with sessions() as db:
+            assert db.query(Reimbursement).count() == 0
 
 
 def test_correct_then_retry_after_profile_change_and_conflicting_reuse(

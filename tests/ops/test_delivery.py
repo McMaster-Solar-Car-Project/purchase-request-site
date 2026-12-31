@@ -17,7 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from src.core.business_time import business_time
 from src.core.settings import get_settings
 from src.db.models import DeliveryStep, Reimbursement, User
-from src.services import delivery
+from src.services import delivery, drafts
 from src.services import submission_workflow as workflow
 from src.services.finance import SheetRow
 from tests.ops.failed_delivery import reviewed
@@ -112,6 +112,9 @@ def test_two_simultaneous_acceptances_and_claims(queue, tmp_path, monkeypatch):
         assert results[0].reference == results[1].reference
         assert sum(r.created for r in results) == 1
         assert len(list(tmp_path.glob("batch-*"))) == 1
+        with queue() as session:
+            assert session.query(Reimbursement).one().reference == results[0].reference
+            assert drafts.active(session, 1) is None
         claims = list(pool.map(lambda _: delivery.claim(), range(2)))
         assert sum(bool(c) for c in claims) == 1
     stale = next(c for c in claims if c)
@@ -320,7 +323,6 @@ def test_only_one_writer_can_save_a_draft_revision(queue):
     from fastapi import HTTPException
 
     from src.models.drafts import NewDraft
-    from src.services import drafts
 
     key = uuid4()
     with queue() as session:
@@ -340,43 +342,22 @@ def test_only_one_writer_can_save_a_draft_revision(queue):
         assert sorted(pool.map(save, range(2))) == [2, 409]
 
 
-@pytest.mark.parametrize("edit", [True, False])
-def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch, edit):
-    from src.services import drafts
-
+def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch):
     key, token = reviewed(queue)
-    barrier = Barrier(2)
     publish = workflow._close_review
 
     def concurrent_publish(*args):
-        if edit:
-            with queue() as session:
-                draft = drafts.locked(session, 1, str(key), 2)
-                draft.invoices = [{**draft.invoices[0], "vendor_name": "New vendor"}]
-                drafts.save(session, draft)
-        else:
-            barrier.wait(timeout=15)
+        with queue() as session:
+            draft = drafts.locked(session, 1, str(key), 2)
+            draft.invoices = [{**draft.invoices[0], "vendor_name": "New vendor"}]
+            drafts.save(session, draft)
         publish(*args)
 
     monkeypatch.setattr(workflow, "_close_review", concurrent_publish)
-
-    def submit_review(_):
-        return workflow.accept_submission(1, key, 2, review_token=token)
-
-    if edit:
-        with pytest.raises(workflow.SubmissionConflictError):
-            submit_review(0)
-        with queue() as session:
-            assert session.query(Reimbursement).count() == 0
-            active = drafts.active(session, 1)
-            assert active and active.invoices[0]["vendor_name"] == "New vendor"
-        assert not list(tmp_path.glob("batch-*"))
-    else:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            outcomes = list(pool.map(submit_review, range(2)))
-        assert sum(result.created for result in outcomes) == 1
-        assert outcomes[0].reference == outcomes[1].reference
-        assert len(list(tmp_path.glob("batch-*"))) == 1
-        with queue() as session:
-            assert session.query(Reimbursement).one().reference == outcomes[0].reference
-            assert drafts.active(session, 1) is None
+    with pytest.raises(workflow.SubmissionConflictError):
+        workflow.accept_submission(1, key, 2, review_token=token)
+    with queue() as session:
+        assert session.query(Reimbursement).count() == 0
+        active = drafts.active(session, 1)
+        assert active and active.invoices[0]["vendor_name"] == "New vendor"
+    assert not list(tmp_path.glob("batch-*"))

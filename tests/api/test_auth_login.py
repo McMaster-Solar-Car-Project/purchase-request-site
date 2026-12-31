@@ -111,8 +111,9 @@ def test_change_password_revokes_all_sessions(site):
     assert login(client).status_code == 303
     # Open a second session for the same account.
     with sessions.begin() as db:
-        other_sid, _ = accounts.create_session(db, 1)
-    assert db.bind is not None
+        other_sid, session = accounts.create_session(db, 1)
+        other_csrf = session.csrf_token
+        assert accounts.load_session(db, other_sid, other_csrf) is not None
 
     bad = client.post(
         "/account",
@@ -148,7 +149,7 @@ def test_change_password_revokes_all_sessions(site):
     assert client.get("/home").headers["location"] == "/login"
     with sessions() as db:
         assert db.query(UserSession).count() == 0
-        assert accounts.load_session(db, other_sid, "any") is None
+        assert accounts.load_session(db, other_sid, other_csrf) is None
     assert login(client, password=TEST_PASSWORD).status_code == 401
     assert login(client, password="NewPassword123!").status_code == 303
 
@@ -348,20 +349,25 @@ def test_admin_member_lifecycle_and_last_admin_guard(site, outbox):
 
     # Disable member 2 and verify their session is immediately invalidated.
     with sessions.begin() as db:
-        sid2, _ = accounts.create_session(db, 2)
+        sid2, session = accounts.create_session(db, 2)
+        other_csrf = session.csrf_token
+        assert accounts.load_session(db, sid2, other_csrf) is not None
     client.post(
         "/admin/members/2/toggle-enabled",
         data={"csrf_token": csrf(client, "/admin/members"), "enabled": "false"},
     )
     with sessions() as db:
         assert not db.get(User, 2).enabled
-        assert accounts.load_session(db, sid2, "any") is None
+        assert accounts.load_session(db, sid2, other_csrf) is None
 
-    # Re-enable member 2 and generate a reset link.
+    # Re-enabling the member must not revive their old session.
     client.post(
         "/admin/members/2/toggle-enabled",
         data={"csrf_token": csrf(client, "/admin/members"), "enabled": "true"},
     )
+    with sessions() as db:
+        assert db.get(User, 2).enabled
+        assert accounts.load_session(db, sid2, other_csrf) is None
     client.post(
         "/admin/members/2/reset-link",
         data={"csrf_token": csrf(client, "/admin/members")},

@@ -81,6 +81,7 @@ def test_success_uses_signed_in_profile(pipeline):
         folder, user, invoices, **pipeline.purchase.call_args.kwargs
     )
     assert Path(folder).is_dir()
+    assert (Path(folder) / "1_Amazon.pdf").read_bytes() == b"%PDF-one"
 
 
 @pytest.mark.parametrize("report", ["purchase", "expense"])
@@ -116,12 +117,6 @@ def test_two_invoice_reimbursement_in_both_workbooks(pipeline):
         assert [book.active[cell].value for cell in ("G6", "G7")] == [240, 100]
     invoices = pipeline.invoices
     assert sum(entry.total_cad_amount for entry in invoices) == Decimal("340")
-
-
-def test_acceptance_keeps_session_files(pipeline):
-    assert pipeline.submit(invoice()) == "received"
-    folder = Path(pipeline.purchase.call_args.args[2])
-    assert (folder / "1_Amazon.pdf").read_bytes() == b"%PDF-one"
 
 
 def test_long_vendor_is_preserved_in_report_and_shortened_for_files(pipeline):

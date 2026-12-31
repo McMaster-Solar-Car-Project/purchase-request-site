@@ -13,7 +13,6 @@ from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
 from src.db.models import (
     ClaimDraft,
     Document,
-    DraftSubmission,
     Receipt,
     Reimbursement,
     User,
@@ -289,27 +288,6 @@ def test_review_rechecks_revision_profile_and_immutable_files(
         db.query(Reimbursement).one().status = "needs_review"
     assert "Needs review" in client.get("/submissions").text
     assert client.get(report).status_code == 503
-
-
-@pytest.mark.parametrize(
-    "status", ["processing", "succeeded", "needs_review", "rejected"]
-)
-def test_existing_submission_protects_draft_id(site, signed_in_client, status):
-    client, sessions = site
-    body = {"id": uid(), "invoices": [purchase()]}
-    with sessions.begin() as db:
-        now = datetime.now(UTC)
-        db.add(
-            DraftSubmission(
-                user_id=1,
-                draft_id=body["id"],
-                status=status,
-                created_at=now,
-                updated_at=now,
-            )
-        )
-    response = client.post(BASE, json=body, headers=headers())
-    assert response.status_code == (200 if status == "rejected" else 409)
 
 
 def test_payable_rounds_each_receipt_once_across_outputs(site, signed_in_client):
