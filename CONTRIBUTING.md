@@ -95,8 +95,9 @@ logging off. Set a stable random `SESSION_SECRET` of at least 32 characters.
 Set `GOOGLE_SETTINGS__*` for the service account, enable Sheets and Drive and give the
 account edit access to the Finance spreadsheet. For a Shared Drive, grant access
 to the destination folder too and leave `DRIVE_OAUTH_JSON` empty.
-The worker rejects a nonempty `DRIVE_SERVICE_ACCOUNT_JSON` from the old uploader.
-Remove that setting before upgrading.
+Set `GOOGLE_DRIVE_FOLDER_ID` to the Finance folder ID in the host environment
+and in GitHub Actions. The manual Google test compares the test folder and
+spreadsheet with the production destinations before allowing writes.
 
 The app release does not publish Firebase Hosting. The configuration in
 `firebase.json` redirects `/` to sign-in when published. Keep the Google verification
@@ -118,7 +119,7 @@ uv run python -m ops.authorize_google --service drive --client /private/client.j
 ```
 
 Keep both files outside Git. Set `DRIVE_OAUTH_JSON` to the single-quoted, one-line
-output in the worker environment. Clear `DRIVE_SERVICE_ACCOUNT_JSON` (old uploader).
+output in the worker environment.
 The worker writes month folders directly under `GOOGLE_DRIVE_FOLDER_ID`, for example
 `December 2026 / Alex Chen - 2026-12-30`. The name and Toronto date come from
 the accepted claim. Same-day names can repeat. Column H links to the exact folder,
@@ -270,8 +271,10 @@ bash tests/ops/delivery.sh  # Worker crash and recovery with fake Google service
 ```
 
 CI writes to Google only when a manual run selects `run_live_pipeline_test`.
-Configure separate `GOOGLE_TEST_SHEET_ID` (tab `Test Responses`), `GOOGLE_TEST_DRIVE_FOLDER_ID`
-and service account secrets. Keep `RUN_LIVE_PIPELINE_TEST` off for offline tests.
+Set the production IDs in `GOOGLE_SHEET_ID` and `GOOGLE_DRIVE_FOLDER_ID` so CI
+can check that the test destinations are separate. Configure `GOOGLE_TEST_SHEET_ID`
+(tab `Test Responses`), `GOOGLE_TEST_DRIVE_FOLDER_ID` and the service account
+secrets. Keep `RUN_LIVE_PIPELINE_TEST` off for offline tests.
 
 ### 4. Commit Your Changes
 
@@ -337,40 +340,14 @@ The project uses Lefthook for git hooks. These run automatically on commit:
 
 ## Deployment
 
-**First local login release only.** Merging the PR does not deploy the app.
-Migration `0008_local_auth` removes Firebase IDs, retires old sessions and
-disables all existing logins until an officer approves them again.
-It keeps member IDs, documents, drafts and claims. It clears ambiguous duplicate
-login addresses and removes legacy admin privileges. It sends no emails.
-
-1. Pause writes, drain deliveries and verify a restorable Neon backup and a
-   matching private file backup. Keep the old release for rollback.
-2. Confirm the first officer's sign-in address, `PUBLIC_ORIGIN` and the app's
-   Gmail grant. The release script checks configuration without sending a
-   test email. Set
-   `LOCAL_AUTH_CUTOVER=0008_local_auth` in the droplet's private `.env`
-   for this release. Run the manual workflow below, then remove this setting.
-3. Use `lookup` to confirm the first officer's existing ID. Correct the login
-   with `set-email` if needed. Run `make-admin EMAIL` to send the activation
-   link. Test sign-in, reset and claim ownership before reopening. Approve
-   returning members from the dashboard. No Firebase passwords transfer.
-4. If activation fails after the migration commits, keep writes paused.
-   Restoring the old image requires restoring the matching database backup.
-   Retain the old Firebase configuration until the rollback window closes.
-   Publish the updated privacy page separately when switching sign-in.
-
-Migration `0010_draft_fields` updates active drafts to use `line_items` and
-`receipt_id`. Members with the editor open must reload and review their drafts
-again. Saved details and files stay in place. Submitted claims and pending
-deliveries are unchanged. The previous worker cannot read the new email fields.
-Alembic blocks a manual downgrade while claims using those fields await delivery.
+Merging a PR does not deploy the app. Back up Neon before schema changes.
 
 Run **Build and Deploy to Production** manually from `main`. Use `prepare_only`
 to pull the exact image and validate Compose while the site stays online.
 A full release checks the credential configuration, private storage and
-database cutover requirements while both services are still running. It then
+existing database tables while both services are still running. It then
 stops the app and worker to fit the droplet's memory limit, runs Alembic once
-and waits for both services to become healthy. Back up Neon before schema changes.
+and waits for both services to become healthy.
 
 The droplet keeps `.env`, `runtime.yml` and `tls.yml` in
 `/home/raj/purchase-firebase`. Run `./dc ps` there to check the site.

@@ -14,13 +14,10 @@ class ProfileUpdateInput(BaseModel):
 
 
 class ClaimProfile(BaseModel):
-    # Older claims queued for Finance still have the original email keys.
-    model_config = ConfigDict(
-        str_strip_whitespace=True, from_attributes=True, validate_by_name=True
-    )
+    model_config = ConfigDict(str_strip_whitespace=True, from_attributes=True)
 
     name: str
-    contact_email: EmailStr = Field(validation_alias="email")
-    etransfer_email: EmailStr = Field(validation_alias="e_transfer_email")
+    contact_email: EmailStr
+    etransfer_email: EmailStr
     address: str
     team: str

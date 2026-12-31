@@ -77,7 +77,7 @@ def assert_current(db):
     with db.connect() as conn:
         assert conn.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalars().all() == ["0010_draft_fields"]
+        ).scalars().all() == ["0011_profile_fields"]
     command.check(CONFIG)
 
 
@@ -284,7 +284,7 @@ def test_shared_legacy_credentials_and_ambiguous_contacts_require_club_invite(le
                 {"name": f"Synthetic {index}", "email": email, "secret": password},
             )
     before = rows(legacy)
-    command.upgrade(CONFIG, "head")
+    command.upgrade(CONFIG, "0008_local_auth")
     with legacy.connect() as conn:
         assert not conn.scalar(
             sa.select(sa.func.count())
@@ -537,3 +537,25 @@ def test_login_does_not_lock_during_hash_or_accept_revoked_credentials(
         reader.commit()
         if change == "password":
             assert accounts.authenticate_password(reader, address, "NewPassphrase")
+
+
+def test_profile_cleanup_preserves_identity_and_files(legacy):
+    command.upgrade(CONFIG, "0010_draft_fields")
+    with legacy.begin() as conn:
+        conn.exec_driver_sql("""
+            UPDATE users SET name=' default_name ', email='default_email@gmail.com',
+                personal_email='default_email@gmail.com', address='Please update your address',
+                team='Please update your team', login_email='real@example.org'
+        """)
+    before = rows(legacy)
+    command.upgrade(CONFIG, "head")
+    after = rows(legacy)
+    (member,) = after[0]
+    assert member[1:6] == ("", "", "", "", "")
+    assert member[6:] == before[0][0][6:]
+    assert after[1:] == before[1:]
+    with legacy.connect() as conn:
+        assert conn.scalar(sa.select(Member.login_email)) == "real@example.org"
+
+    command.downgrade(CONFIG, "0010_draft_fields")
+    assert rows(legacy) == after

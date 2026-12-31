@@ -50,7 +50,7 @@ def test_corrupt_backup_aborts_before_copy(tmp_path):
     [
         "pull",
         "missing_mount",
-        "legacy",
+        "schema",
         "mail",
         "credentials",
         "upgrade",
@@ -81,7 +81,7 @@ case "$*" in
     inspect*Image*) cat running ;;
     inspect*Health*)
         if [ "$APP_IMAGE:$FAIL" = candidate:readiness ]; then echo unhealthy; else echo healthy; fi ;;
-    *"Account cutover requires maintenance"*) test "$FAIL" != legacy && test "$FAIL" != mail ;;
+    *"Expected the existing member"*) test "$FAIL" != schema && test "$FAIL" != mail ;;
     *"Finance().close()"*) test "$FAIL" != credentials ;;
     *"alembic upgrade head") test "$FAIL" != upgrade ;;
     *"up -d "*) echo "$APP_IMAGE" > running ;;
@@ -103,14 +103,14 @@ esac
     if interrupted:
         stopped = calls.index(" stop -t 300 ")
         assert calls.index("Finance().close()") < stopped
-        assert calls.index("LOCAL_AUTH_CUTOVER") < stopped
+        assert calls.index("user_sessions") < stopped
         assert calls.index("GMAIL_OAUTH_JSON") < stopped
         assert calls.index("alembic upgrade head") > stopped
     else:
         assert " up -d " not in calls
         assert "check_database()" not in calls
-    if failure in {"mail", "legacy", "none"}:
-        assert "LOCAL_AUTH_CUTOVER" in calls and "GMAIL_OAUTH_JSON" in calls
+    if failure in {"mail", "schema", "none"}:
+        assert "user_sessions" in calls and "GMAIL_OAUTH_JSON" in calls
     assert calls.count("alembic upgrade head") == int(
         failure in {"upgrade", "readiness", "none"}
     )

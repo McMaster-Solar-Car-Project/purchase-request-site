@@ -1,4 +1,4 @@
-"""Guard the only CI step that can opt into Google writes."""
+"""Check how Compose and CI pass Google credentials and destinations."""
 
 from pathlib import Path
 from unittest.mock import patch
@@ -7,6 +7,21 @@ import pytest
 import yaml
 
 from ops.check_google_test_config import check_google_test_config
+from src.core.settings import Settings
+
+
+def test_compose_passes_shared_settings_and_separates_oauth_grants():
+    services = yaml.safe_load(Path("docker-compose.yml").read_text())["services"]
+    app = services["app"]["environment"]
+    worker = services["worker"]["environment"]
+    shared = {field.alias for field in Settings.model_fields.values()} - {
+        "GMAIL_OAUTH_JSON",
+        "DRIVE_OAUTH_JSON",
+    }
+    assert shared <= app.keys() & worker.keys()
+    assert app["GMAIL_OAUTH_JSON"] and not worker.get("GMAIL_OAUTH_JSON")
+    assert worker["DRIVE_OAUTH_JSON"] and not app.get("DRIVE_OAUTH_JSON")
+    assert all("env_file" not in services[name] for name in ("app", "worker"))
 
 
 def test_only_explicit_manual_choice_can_enable_writes():
@@ -29,6 +44,7 @@ def test_only_explicit_manual_choice_can_enable_writes():
         step["env"]["GOOGLE_TEST_DRIVE_FOLDER_ID"]
         == "${{ vars.GOOGLE_TEST_DRIVE_FOLDER_ID }}"
     )
+    assert step["env"]["GOOGLE_DRIVE_FOLDER_ID"] == "${{ vars.GOOGLE_DRIVE_FOLDER_ID }}"
     commands = step["run"]
     assert commands.startswith("set -eu")
     assert (
@@ -62,6 +78,8 @@ def test_config(monkeypatch):
 @pytest.mark.parametrize(
     ("field", "value"),
     [
+        ("PRODUCTION_SHEET_ID", ""),
+        ("GOOGLE_DRIVE_FOLDER_ID", " "),
         ("GOOGLE_SHEET_ID", ""),
         ("GOOGLE_SHEET_ID", "production"),
         ("GOOGLE_TEST_DRIVE_FOLDER_ID", " "),

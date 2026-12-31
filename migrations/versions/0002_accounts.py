@@ -50,7 +50,7 @@ def upgrade() -> None:
     with db.execute(credentials.execution_options(stream_results=True)) as rows:
         for row in rows:
             address = addresses[row.id]
-            if counts[address] != 1:
+            if counts[address] != 1 or address == "default_email@gmail.com":
                 address = None
             enabled = bool(address and row.password.strip() and row.copies == 1)
             db.execute(

@@ -15,7 +15,6 @@ Settings.model_config["env_file"] = None
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["PUBLIC_ORIGIN"] = "https://localhost"
 os.environ["GMAIL_OAUTH_JSON"] = ""
-os.environ["DRIVE_SERVICE_ACCOUNT_JSON"] = ""
 os.environ["DRIVE_OAUTH_JSON"] = ""
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 

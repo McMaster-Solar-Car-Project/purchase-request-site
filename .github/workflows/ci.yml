@@ -19,15 +19,15 @@ jobs:
       RUN_LIVE_PIPELINE_TEST: "0"
       ENVIRONMENT: testing
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # Fetch all history for all branches and tags
       - name: Install Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Install dependencies
         run: uv sync --frozen
       - name: Format code with Ruff (push only)
@@ -43,7 +43,7 @@ jobs:
             .github/workflows/*.yml docker-compose.yml lefthook.yml
       - name: Commit formatting changes (push only)
         if: github.event_name == 'push'
-        uses: stefanzweifel/git-auto-commit-action@v5
+        uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "style: format code with ruff and yamlfmt"
       - name: Check Ruff formatting (pull request only)
@@ -62,7 +62,7 @@ jobs:
         env:
           GOOGLE_SHEET_ID: ${{ vars.GOOGLE_TEST_SHEET_ID }}
           PRODUCTION_SHEET_ID: ${{ vars.GOOGLE_SHEET_ID }}
-          GOOGLE_DRIVE_FOLDER_ID: ${{ vars.GOOGLE_DRIVE_FOLDER_ID || vars.PARENT_FOLDER_ID }}
+          GOOGLE_DRIVE_FOLDER_ID: ${{ vars.GOOGLE_DRIVE_FOLDER_ID }}
           GOOGLE_TEST_DRIVE_FOLDER_ID: ${{ vars.GOOGLE_TEST_DRIVE_FOLDER_ID }}
           GOOGLE_SETTINGS__PROJECT_ID: ${{ secrets.GOOGLE_SETTINGS__PROJECT_ID }}
           GOOGLE_SETTINGS__PRIVATE_KEY: ${{ secrets.GOOGLE_SETTINGS__PRIVATE_KEY }}
@@ -90,7 +90,7 @@ jobs:
             -lint .github/workflows/*.yml docker-compose.yml lefthook.yml
         # Run Gitleaks to scan for secrets
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           # GITHUB_TOKEN is required for private repos, and for public repos to prevent rate limiting
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

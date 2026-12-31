@@ -10,6 +10,4 @@ def normalize_email(value: str) -> str | None:
         ).ascii_email
     except EmailNotValidError:
         return None
-    if not address or address.lower() == "default_email@gmail.com":
-        return None
-    return address.lower()
+    return address.lower() if address else None

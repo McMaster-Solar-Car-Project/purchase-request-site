@@ -10,10 +10,12 @@ from src.core.settings import Settings
 def check_google_test_config() -> None:
     settings = Settings(_env_file=None)
     settings.require_google_settings()
+    production_sheet = os.getenv("PRODUCTION_SHEET_ID", "").strip()
     if (
         not settings.is_testing
-        or settings.google_sheet_id.strip()
-        == os.getenv("PRODUCTION_SHEET_ID", "").strip()
+        or not production_sheet
+        or not settings.google_drive_folder_id.strip()
+        or settings.google_sheet_id.strip() == production_sheet
         or settings.google_test_drive_folder_id.strip()
         == settings.google_drive_folder_id.strip()
     ):

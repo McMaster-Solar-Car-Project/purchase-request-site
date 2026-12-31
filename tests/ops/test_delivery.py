@@ -419,3 +419,49 @@ def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch):
         active = drafts.active(session, 1)
         assert active and active.receipts[0]["vendor_name"] == "New vendor"
     assert not list(tmp_path.glob("batch-*"))
+
+
+@pytest.mark.parametrize("status", ["received", "delivered"])
+def test_old_claim_profile_migrates_without_changing_delivery(queue, status):
+    config = Config("alembic.ini")
+    submit()
+    command.downgrade(config, "0010_draft_fields")
+    with queue.begin() as db:
+        claim = db.query(Claim).one()
+        expected = claim.profile.copy()
+        original = expected.copy()
+        original["email"] = original.pop("contact_email")
+        original["e_transfer_email"] = original.pop("etransfer_email")
+        claim.profile = original
+        claim.status = status
+        reference = claim.reference
+    command.upgrade(config, "head")
+    with queue() as db:
+        claim = db.get_one(Claim, reference)
+        assert claim.profile == expected
+        assert claim.status == status
+    if status == "delivered":
+        assert delivery.acquire_lease() is None
+    else:
+        remote = Fake()
+        run_once(remote)
+        (row,) = [write for write in remote.writes if isinstance(write, SheetRow)]
+        assert row.values[2:5] == [
+            "synthetic@example.org",
+            "Address",
+            "pay@example.org",
+        ]
+
+
+def test_conflicting_claim_addresses_stop_profile_migration(queue):
+    config = Config("alembic.ini")
+    submit()
+    command.downgrade(config, "0010_draft_fields")
+    with queue.begin() as db:
+        claim = db.query(Claim).one()
+        original = {**claim.profile, "email": "different@example.org"}
+        claim.profile = original
+    with pytest.raises(CommandError, match="Conflicting contact_email"):
+        command.upgrade(config, "head")
+    with queue() as db:
+        assert db.query(Claim).one().profile == original

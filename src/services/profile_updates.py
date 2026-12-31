@@ -9,7 +9,6 @@ from src.core.settings import get_settings
 from src.db.schema import Member
 from src.image_processing import convert_signature_to_png_bytes
 from src.models.profiles import ProfileUpdateInput
-from src.services.profiles import DEFAULT_ETRANSFER_EMAIL, DEFAULT_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -72,11 +71,6 @@ def update_profile(
     member.team = profile_input.team
     member.address = profile_input.address
 
-    if member.name == DEFAULT_NAME:
-        logger.warning("Member still has the default name.")
-    if member.etransfer_email == DEFAULT_ETRANSFER_EMAIL:
-        logger.warning("Member still has the default e-transfer email.")
-
     signature_content = _uploaded_content(
         signature,
         "Uploaded signature file is empty",
@@ -86,13 +80,7 @@ def update_profile(
         allowed_content_types={"image/png", "image/jpeg"},
     )
     if signature_content is not None:
-        png_bytes = convert_signature_to_png_bytes(signature_content)
-        if png_bytes is None:
-            raise ValueError(
-                f"Failed to convert signature to PNG for member {profile_input.contact_email}"
-            )
-
-        member.signature_data = png_bytes
+        member.signature_data = convert_signature_to_png_bytes(signature_content)
         logger.info(
             f"Signature converted to PNG and saved for member {profile_input.contact_email}"
         )
