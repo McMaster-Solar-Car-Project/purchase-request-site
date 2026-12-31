@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set member_page = "draft" %}
-{% from "_invoice_form.html" import purchase, line_item %}
+{% from "_receipt_form.html" import receipt, line_item %}
 {% block title %}Current draft | Purchase requests{% endblock %}
 {% block body %}
 <main class="app-shell claims">
@@ -19,7 +19,7 @@
     </section>
     {% else %}
     <noscript>Enable JavaScript to edit and save your receipts.</noscript>
-    <div id="claims" data-owner="{{ user.id }}" data-max-forms="{{ max_forms }}" data-max-items="{{ max_items_per_form }}"
+    <div id="claims" data-owner="{{ member.id }}" data-max-receipts="{{ max_receipts }}" data-max-line-items="{{ max_line_items_per_receipt }}"
         data-max-file-bytes="{{ max_file_bytes }}" data-today="{{ today }}">
         <div id="recovery" class="claim-alert" hidden>
             <p id="failure" role="alert" tabindex="-1"></p>
@@ -32,7 +32,7 @@
         <div id="editor" class="claim-layout" inert>
             <section class="claim-ledger" aria-label="Purchases">
                 <div class="claim-tools ledger-heading">
-                    <h2>Receipts <small><span id="count">0</span> / {{ max_forms }}</small></h2>
+                    <h2>Receipts <small><span id="count">0</span> / {{ max_receipts }}</small></h2>
                     <button id="add" class="button button--primary">
                         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 3v14m-7-7h14"/></svg>
                         Add receipt
@@ -46,9 +46,9 @@
                     <h3>Start with a receipt</h3>
                     <p>Add each purchase with its receipt. We’ll save your draft as you go.</p>
                 </div>
-                <div id="purchases"></div>
+                <div id="receipts"></div>
                 <div class="claim-tools ledger-footer" hidden>
-                    <span class="limit">PDF, PNG, JPEG or GIF · {{ batch_limit }} in total per draft</span>
+                    <span class="limit">PDF, PNG, JPEG or GIF · {{ claim_limit }} in total per draft</span>
                     <button id="discard" class="text-button danger">Discard draft</button>
                 </div>
             </section>
@@ -65,15 +65,15 @@
                 </section>
                 <section class="claim-owner">
                     <div class="claim-tools"><h3>Claimant</h3><a href="/edit-profile">Edit profile</a></div>
-                    <strong>{{ user.name }}</strong>
-                    <p>{{ user.team }} · {{ user.email }}</p>
+                    <strong>{{ member.name }}</strong>
+                    <p>{{ member.team }} · {{ member.contact_email }}</p>
                 </section>
             </aside>
         </div>
         <section id="check" hidden>
             <p class="history-note">Check the amounts, attachments and contact details before you submit.</p>
             <div class="claim-layout">
-                <div><div id="review-purchases"></div><section class="claim-owner" id="review-profile"></section></div>
+                <div><div id="review-receipts"></div><section class="claim-owner" id="review-profile"></section></div>
                 <div class="claim-total">
                     <h2>Claim total</h2>
                     <p class="sum" id="review-total"></p>
@@ -83,7 +83,7 @@
             </div>
         </section>
     </div>
-    <template id="purchase-template">{{ purchase(file_limit) }}</template>
+    <template id="receipt-template">{{ receipt(file_limit) }}</template>
     <template id="line-template">{{ line_item() }}</template>
     {% endif %}
 </main>

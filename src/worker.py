@@ -27,7 +27,7 @@ def run(remote: "Remote") -> None:
     from src.core.logging_utils import configure_logging, configure_sentry
     from src.core.settings import get_settings
     from src.db.schema import check_database
-    from src.services.delivery import claim, deliver
+    from src.services.delivery import acquire_lease, deliver
 
     configure_logging()
     configure_sentry(get_settings().sentry_dsn)
@@ -37,7 +37,7 @@ def run(remote: "Remote") -> None:
     get_settings().prepare_sessions_root()
     while not stop.is_set():
         try:
-            job = claim()
+            job = acquire_lease()
             HEARTBEAT.touch()
             if job:
                 deliver(job, remote, heartbeat=HEARTBEAT.touch)

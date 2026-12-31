@@ -78,7 +78,7 @@ def test_policy_settings_have_safe_defaults() -> None:
     assert settings.sessions_root == Path("sessions")
     assert settings.minimum_total_cad_amount == Decimal("100.00")
     assert settings.max_upload_file_bytes == 10 * 1024 * 1024
-    assert settings.max_submission_upload_bytes == 100 * 1024 * 1024
+    assert settings.max_claim_upload_bytes == 100 * 1024 * 1024
     assert settings.max_signature_upload_bytes == 5 * 1024 * 1024
     assert settings.max_void_cheque_upload_bytes == 10 * 1024 * 1024
 
@@ -107,7 +107,7 @@ def test_policy_settings_accept_environment_style_values() -> None:
     assert settings.sessions_root == Path("/tmp/purchase-sessions")
     assert settings.minimum_total_cad_amount == Decimal("125.50")
     assert settings.max_upload_file_bytes == 1024
-    assert settings.max_submission_upload_bytes == 4096
+    assert settings.max_claim_upload_bytes == 4096
 
 
 def test_offline_settings_defer_google_validation_until_startup() -> None:

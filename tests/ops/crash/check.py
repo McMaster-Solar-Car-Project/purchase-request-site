@@ -16,16 +16,16 @@ from openpyxl import load_workbook
 from src.core.business_time import business_time
 from src.core.settings import get_settings
 from src.db.models import (
+    Claim,
     DeliveryAudit,
     DeliveryStep,
     Document,
-    Receipt,
-    ReceiptItem,
-    Reimbursement,
+    LineItemRecord,
+    ReceiptRecord,
 )
-from src.db.schema import SessionLocal, User
+from src.db.schema import Member, SessionLocal
 from src.services.accounts import hash_password
-from src.services.submission_workflow import batch_folder, checksum
+from src.services.claim_workflow import checksum, claim_folder
 
 assert os.getenv("DATABASE_URL") == "postgresql://postgres@postgres/postgres"
 assert get_settings().is_testing
@@ -57,7 +57,7 @@ def prepare(http):
             "id": str(uuid4()),
             "vendor_name": vendor,
             "purchase_date": "2024-03-10",
-            "items": [
+            "line_items": [
                 {
                     "id": str(uuid4()),
                     "name": "Cable",
@@ -75,14 +75,14 @@ def prepare(http):
     base = ORIGIN + "/api/drafts"
     key = base + "/" + DRAFT_ID
     http.headers.update({"If-Match": "0", "Idempotency-Key": str(uuid4())})
-    result = http.put(key, json={"invoices": [local, unused, foreign]}, timeout=5)
+    result = http.put(key, json={"receipts": [local, unused, foreign]}, timeout=5)
     result.raise_for_status()
     http.headers["If-Match"] = str(result.json()["revision"])
     # Remove slot 2. The remaining receipts must be numbered 1 and 2 everywhere.
     http.headers["Idempotency-Key"] = str(uuid4())
-    result = http.put(key, json={"invoices": [local, foreign]}, timeout=5)
+    result = http.put(key, json={"receipts": [local, foreign]}, timeout=5)
     result.raise_for_status()
-    for invoice, kind, content in (
+    for receipt, kind, content in (
         (local, "receipt", b"%PDF-1"),
         (foreign, "receipt", b"%PDF-3"),
         (foreign, "proof", b"%PDF-proof"),
@@ -90,7 +90,7 @@ def prepare(http):
         http.headers["If-Match"] = str(result.json()["revision"])
         http.headers["Idempotency-Key"] = str(uuid4())
         result = http.put(
-            f"{key}/invoices/{invoice['id']}/attachments/{kind}",
+            f"{key}/receipts/{receipt['id']}/attachments/{kind}",
             files={"file": (kind + ".pdf", content, "application/pdf")},
             data={
                 "size": str(len(content)),
@@ -140,10 +140,8 @@ def post(*, replay=False):
         )
         reply.raise_for_status()
         ref = reply.json()["reference"]
-        page = http.get(f"{ORIGIN}/success?submission_id={DRAFT_ID}", timeout=4)
-        assert (
-            "Claim submitted" in page.text and f"/submissions/{ref}/report" in page.text
-        )
+        page = http.get(f"{ORIGIN}/success?draft_id={DRAFT_ID}", timeout=4)
+        assert "Claim submitted" in page.text and f"/claims/{ref}/report" in page.text
         assert "reference" not in page.text.lower()
         print(
             f"Confirmed {ref} in {time.monotonic() - start:.3f}s including confirmation GET"
@@ -153,19 +151,19 @@ def post(*, replay=False):
 
 def status():
     with SessionLocal() as db:
-        return db.query(Reimbursement).one().status
+        return db.query(Claim).one().status
 
 
 def start():
     with SessionLocal.begin() as db:
         db.add(
-            User(
+            Member(
                 name="Original",
-                email=EMAIL,
+                contact_email=EMAIL,
                 login_email=EMAIL,
                 password_hash=hash_password("LocalOnly123!"),
                 enabled=True,
-                personal_email="pay@example.com",
+                etransfer_email="pay@example.com",
                 team="Test",
                 address="123 Test",
                 signature_data=b64decode(
@@ -178,12 +176,12 @@ def start():
     wait_for(lambda: remote()["blocked"])
     assert not remote()["files"] and not remote()["rows"] and status() == "delivering"
     with SessionLocal.begin() as db:
-        user = db.get_one(User, 1)
+        user = db.get_one(Member, 1)
         user.name = "Changed"
         user.void_cheque = b"%PDF-changed"
         user.signature_data = b"changed"
         assert not db.query(DeliveryStep).count()
-        assert db.query(Reimbursement).one().reference == ref
+        assert db.query(Claim).one().reference == ref
     control("release")
     wait_for(lambda: remote()["dropped"])
     print(
@@ -197,26 +195,26 @@ def start():
 def verify(ambiguous):
     wait_for(lambda: status() == "delivered")
     with SessionLocal() as db:
-        batch = db.query(Reimbursement).one()
-        ref = batch.reference
-        local = business_time(batch.accepted_at)
+        claim = db.query(Claim).one()
+        ref = claim.reference
+        local = business_time(claim.accepted_at)
         assert (
-            batch.total_cad == Decimal("245.26") and batch.profile["name"] == "Original"
+            claim.total_cad == Decimal("245.26") and claim.profile["name"] == "Original"
         )
-        invoices = db.query(Receipt).order_by(Receipt.number).all()
-        assert [(i.number, i.form_number, i.purchase_date) for i in invoices] == [
+        receipts = db.query(ReceiptRecord).order_by(ReceiptRecord.number).all()
+        assert [(i.number, i.report_number, i.purchase_date) for i in receipts] == [
             (1, 1, date(2024, 3, 10)),
             (2, 2, date(2024, 3, 10)),
         ]
-        assert invoices[1].paid_cad == Decimal("145.245")
-        assert [i.total_cad for i in invoices] == [Decimal("100.01"), Decimal("145.25")]
-        assert invoices[1].us_additional_fees == Decimal("2.01234567")
-        assert [i.unit_price for i in db.query(ReceiptItem)] == [
+        assert receipts[1].paid_cad == Decimal("145.245")
+        assert [i.total_cad for i in receipts] == [Decimal("100.01"), Decimal("145.25")]
+        assert receipts[1].us_additional_fees == Decimal("2.01234567")
+        assert [i.unit_price for i in db.query(LineItemRecord)] == [
             Decimal("100.00500001")
         ] * 2
         files = db.query(Document).all()
         assert len(files) == 7
-        folder = batch_folder(get_settings().sessions_root, ref)
+        folder = claim_folder(get_settings().sessions_root, ref)
         for doc in files:
             assert checksum(folder / doc.filename) == doc.sha256
         assert (folder / "void_cheque.pdf").read_bytes() == b"%PDF-original"
@@ -269,7 +267,7 @@ def verify(ambiguous):
                 a.action for a in db.query(DeliveryAudit).order_by(DeliveryAudit.id)
             ] == ["inspect", "reconcile", "resume", "reconcile", "resume"]
         print(
-            "Verified one batch, one month, one folder, six uploads, one row, nine external IDs and both signed reports"
+            "Verified one claim, one month, one folder, six uploads, one row, nine external IDs and both signed reports"
         )
 
 
@@ -281,9 +279,9 @@ if __name__ == "__main__":
         if case == "ambiguous":
             control("hide")
         with SessionLocal.begin() as db:
-            batch = db.query(Reimbursement).one()
-            assert batch.status == "delivering" and batch.lease
-            batch.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            claim = db.query(Claim).one()
+            assert claim.status == "delivering" and claim.lease
+            claim.available_at = datetime.now(UTC) - timedelta(seconds=1)
     elif command == "replay":
         wait_for(
             lambda: status() == ("needs_review" if case == "ambiguous" else "delivered")
@@ -291,7 +289,7 @@ if __name__ == "__main__":
         before = remote()
         ref = post(replay=True)
         with SessionLocal() as db:
-            assert ref == db.query(Reimbursement).one().reference
+            assert ref == db.query(Claim).one().reference
         assert before == remote()
     elif command == "reveal":
         assert status() == "needs_review" and len(remote()["rows"]) == 1

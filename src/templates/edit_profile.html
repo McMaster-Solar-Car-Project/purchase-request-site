@@ -15,17 +15,17 @@
         <div class="form-grid">
             <div class="field">
                 <label for="name" class="field-label">Full name <span class="required-mark">*</span></label>
-                <input type="text" id="name" name="name" value="{{ user.name }}" maxlength="100" autocomplete="name" required class="field-control">
+                <input type="text" id="name" name="name" value="{{ member.name }}" maxlength="100" autocomplete="name" required class="field-control">
             </div>
 
             <div class="field">
-                <label for="email" class="field-label">McMaster Email <span class="required-mark">*</span></label>
-                <input type="email" id="email" name="email" value="{{ user.email }}" required class="field-control">
+                <label for="contact_email" class="field-label">McMaster Email <span class="required-mark">*</span></label>
+                <input type="email" id="contact_email" name="contact_email" value="{{ member.contact_email }}" required class="field-control">
             </div>
 
             <div class="field">
-                <label for="personal_email" class="field-label">E-transfer email <span class="required-mark">*</span></label>
-                <input type="email" id="personal_email" name="personal_email" value="{{ user.personal_email }}" required class="field-control">
+                <label for="etransfer_email" class="field-label">E-transfer email <span class="required-mark">*</span></label>
+                <input type="email" id="etransfer_email" name="etransfer_email" value="{{ member.etransfer_email }}" required class="field-control">
             </div>
 
             <div class="field">
@@ -36,14 +36,14 @@
                         "Aeroshell", "Battery", "Chassis", "Data Acquisition", "Firmware", "Management",
                         "Media", "Power Management Systems", "Solar Cells", "Strategies", "Suspension"
                     ] %}
-                    <option value="{{ team }}" {% if user.team == team %}selected{% endif %}>{{ team }}</option>
+                    <option value="{{ team }}" {% if member.team == team %}selected{% endif %}>{{ team }}</option>
                     {% endfor %}
                 </select>
             </div>
 
             <div class="field field--full">
                 <label for="address" class="field-label">Address <span class="required-mark">*</span></label>
-                <textarea id="address" name="address" rows="2" maxlength="500" aria-describedby="address-help" required class="field-control text-area">{{ user.address }}</textarea>
+                <textarea id="address" name="address" rows="2" maxlength="500" aria-describedby="address-help" required class="field-control text-area">{{ member.address }}</textarea>
                 <small class="field-help" id="address-help">Include street number and name, city, province, postal code and country.</small>
             </div>
         </div>

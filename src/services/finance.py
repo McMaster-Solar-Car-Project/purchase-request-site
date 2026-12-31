@@ -1,22 +1,28 @@
 """Google Drive and Sheets operations for the delivery worker."""
 
-import json
 import mimetypes
 from dataclasses import dataclass
 from typing import BinaryIO
+from urllib.parse import quote, urlsplit
 
-import httplib2
+from google.auth.transport.requests import AuthorizedSession
 from google.oauth2.service_account import Credentials
-from google_auth_httplib2 import AuthorizedHttp
-from googleapiclient.discovery import build, build_from_document
-from googleapiclient.discovery_cache import get_static_doc
-from googleapiclient.http import MediaIoBaseUpload
+from requests import Response
 
 from src.core.settings import get_settings
 from src.db.models import Document
+from src.services.google_http import (
+    DRIVE,
+    SHEETS,
+    UPLOAD,
+    GoogleSession,
+    drive_email,
+    request,
+)
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
 ENTRY_FIELDS = "id,name,mimeType,sha256Checksum,appProperties"
+CREATE_PARAMS = {"supportsAllDrives": "true", "fields": ENTRY_FIELDS}
 
 
 def _escape_drive_query_literal(value: str) -> str:
@@ -43,8 +49,8 @@ class SheetRow:
     values: list[str]
 
     @property
-    def cell_range(self) -> str:
-        return f"'{self.tab}'!A:H"
+    def url(self) -> str:
+        return values_url(self.sheet_id, f"'{self.tab}'!A:H")
 
 
 type Target = DriveEntry | SheetRow
@@ -66,48 +72,12 @@ def _verify_entry(entry: DriveEntry, result: dict) -> str:
     return result["id"]
 
 
-class WriteConnection(httplib2.HTTPSConnectionWithTimeout):
-    # Even with SDK retries off, httplib2 resends after a lost status line.
-    # Only the worker may decide to retry, after checking Drive or Sheets.
-    sent = False
-
-    def request(self, *args, **kwargs):
-        if self.sent:
-            raise ConnectionError("Google write acknowledgement lost")
-        self.sent = True
-        return super().request(*args, **kwargs)
-
-
-class GoogleHttp(AuthorizedHttp):
-    write_connection = WriteConnection
-
-    def __init__(self, credentials):
-        transport = httplib2.Http(timeout=35, proxy_info=None)
-        transport.follow_redirects = False
-        super().__init__(credentials, http=transport, max_refresh_attempts=0)
-
-    def request(self, uri, method="GET", *args, **kwargs):
-        if method not in {"POST", "PUT"}:
-            return super().request(uri, method, *args, **kwargs)
-        self.close()  # httplib2 caches connections by host, regardless of type.
-        try:
-            return super().request(
-                uri, method, *args, connection_type=self.write_connection, **kwargs
-            )
-        finally:
-            self.close()
-
-
-def _sheet_values(http: GoogleHttp):
-    # Building all spreadsheet methods expands huge nested schemas into Python
-    # docstrings. Use the SDK's bundled values resource without those methods.
-    spec = json.loads(get_static_doc("sheets", "v4"))
-    del spec["resources"]["spreadsheets"]["methods"]
-    return build_from_document(spec, http=http).spreadsheets().values()
+def values_url(sheet_id: str, cell_range: str) -> str:
+    return f"{SHEETS}/{quote(sheet_id, safe='')}/values/{quote(cell_range, safe='')}"
 
 
 class Finance:
-    def __init__(self, http: GoogleHttp | None = None) -> None:
+    def __init__(self, http: AuthorizedSession | None = None) -> None:
         self._drive_check: tuple[str, str] | None = None
         if http is None:
             settings = get_settings()
@@ -127,18 +97,23 @@ class Finance:
                 settings.google_service_account_info,
                 scopes=["https://www.googleapis.com/auth/spreadsheets"],
             )
-            self.drive_http = GoogleHttp(drive)
-            self.sheets_http = GoogleHttp(sheets)
+            self.drive_http = GoogleSession(drive)
+            self.sheets_http = GoogleSession(sheets)
         else:
             self.drive_http = self.sheets_http = http
-        self.drive = build("drive", "v3", http=self.drive_http, static_discovery=True)
-        self.files = self.drive.files()
-        self.sheet_values = _sheet_values(self.sheets_http)
 
     def close(self) -> None:
         self.drive_http.close()
         if self.sheets_http is not self.drive_http:
             self.sheets_http.close()
+
+    def drive_file(self, file_id: str, fields: str) -> dict:
+        return request(
+            self.drive_http,
+            "GET",
+            f"{DRIVE}/files/{quote(file_id, safe='')}",
+            params={"fields": fields, "supportsAllDrives": "true"},
+        ).json()
 
     def check_drive(self) -> None:
         # Verify once per worker, before recording any write intent. Keep startup
@@ -146,15 +121,12 @@ class Finance:
         if self._drive_check is None:
             return
         email, root = self._drive_check
-        info = (
-            self.drive.about().get(fields="user(emailAddress)").execute(num_retries=0)
-        )
-        if info.get("user", {}).get("emailAddress", "").casefold() != email.casefold():
+        if drive_email(self.drive_http).casefold() != email.casefold():
             raise ReviewError("Wrong Drive account")
-        folder = self.files.get(
-            fileId=root,
-            fields="mimeType,trashed,ownedByMe,isAppAuthorized,capabilities(canAddChildren,canListChildren)",
-        ).execute(num_retries=0)
+        folder = self.drive_file(
+            root,
+            "mimeType,trashed,ownedByMe,isAppAuthorized,capabilities(canAddChildren,canListChildren)",
+        )
         capabilities = folder.get("capabilities", {})
         if not (
             folder.get("mimeType") == FOLDER_MIME
@@ -169,11 +141,12 @@ class Finance:
 
     def lookup(self, target: Target) -> str | None:
         if isinstance(target, SheetRow):
-            result = self.sheet_values.get(
-                spreadsheetId=target.sheet_id,
-                range=target.cell_range,
-                valueRenderOption="UNFORMATTED_VALUE",
-            ).execute(num_retries=0)
+            result = request(
+                self.sheets_http,
+                "GET",
+                target.url,
+                params={"valueRenderOption": "UNFORMATTED_VALUE"},
+            ).json()
             if not result.get("range"):
                 raise ReviewError("missing Sheets range")
             matches = [
@@ -190,19 +163,24 @@ class Finance:
 
         self.check_drive()
         # Drive allows identical names. Only a private claim reference identifies
-        # a submission folder, even when the same member submits twice in one day.
+        # a claim folder, even when the same member submits twice in one day.
         if target.reference:
             ref = _escape_drive_query_literal(target.reference)
             match = f"appProperties has {{ key='reimbursement' and value='{ref}' }}"
         else:
             match = f"name='{_escape_drive_query_literal(target.name)}'"
         parent = _escape_drive_query_literal(target.parent)
-        result = self.files.list(
-            q=f"{match} and '{parent}' in parents and trashed=false",
-            fields=f"nextPageToken,incompleteSearch,files({ENTRY_FIELDS})",
-            supportsAllDrives=True,
-            includeItemsFromAllDrives=True,
-        ).execute(num_retries=0)
+        result = request(
+            self.drive_http,
+            "GET",
+            f"{DRIVE}/files",
+            params={
+                "q": f"{match} and '{parent}' in parents and trashed=false",
+                "fields": f"nextPageToken,incompleteSearch,files({ENTRY_FIELDS})",
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
+            },
+        ).json()
         matches = result.get("files")
         if (
             not isinstance(matches, list)
@@ -215,12 +193,13 @@ class Finance:
 
     def write(self, target: Target, content: BinaryIO | None) -> str:
         if isinstance(target, SheetRow):
-            result = self.sheet_values.append(
-                spreadsheetId=target.sheet_id,
-                range=target.cell_range,
-                valueInputOption="RAW",
-                body={"values": [target.values]},
-            ).execute(num_retries=0)
+            result = request(
+                self.sheets_http,
+                "POST",
+                target.url + ":append",
+                params={"valueInputOption": "RAW"},
+                json={"values": [target.values]},
+            ).json()
             update = result.get("updates", {})
             if (
                 update.get("updatedRows") != 1
@@ -232,23 +211,53 @@ class Finance:
 
         self.check_drive()
         metadata = {"name": target.name, "parents": [target.parent]}
-        media = None
         if target.document is None:
             metadata["mimeType"] = FOLDER_MIME
             if target.reference:
                 metadata["appProperties"] = {"reimbursement": target.reference}
+            result = request(
+                self.drive_http,
+                "POST",
+                f"{DRIVE}/files",
+                params=CREATE_PARAMS,
+                json=metadata,
+            )
         else:
             if content is None:
                 raise ReviewError("missing file")
-            mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-            # One streaming PUT per file avoids the SDK's in-memory multipart copies.
-            media = MediaIoBaseUpload(
-                content, mimetype=mime, resumable=True, chunksize=-1
-            )
-        result = self.files.create(
-            body=metadata,
-            media_body=media,
-            supportsAllDrives=True,
-            fields=ENTRY_FIELDS,
-        ).execute(num_retries=0)
-        return _verify_entry(target, result)
+            result = self._upload(metadata, content, target.document.size)
+        return _verify_entry(target, result.json())
+
+    def _upload(self, metadata: dict, content: BinaryIO, size: int) -> Response:
+        """Open one Drive upload session and stream the verified file once."""
+        mime = mimetypes.guess_type(metadata["name"])[0] or "application/octet-stream"
+        start = request(
+            self.drive_http,
+            "POST",
+            UPLOAD,
+            params={**CREATE_PARAMS, "uploadType": "resumable"},
+            json=metadata,
+            headers={
+                "X-Upload-Content-Type": mime,
+                "X-Upload-Content-Length": str(size),
+            },
+        )
+        location = start.headers.get("Location", "")
+        destination = urlsplit(location)
+        if (
+            destination.scheme != "https"
+            or destination.netloc != "www.googleapis.com"
+            or not destination.path.startswith("/upload/")
+        ):
+            raise ReviewError("invalid Drive upload location")
+        return request(
+            self.drive_http,
+            "PUT",
+            location,
+            data=content,
+            headers={
+                "Content-Type": mime,
+                "Content-Length": str(size),
+                "Content-Range": f"bytes 0-{size - 1}/{size}",
+            },
+        )

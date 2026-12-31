@@ -8,7 +8,7 @@
         <div class="main-menu-heading">
             <h1>Purchase requests</h1>
             <div class="main-menu-user">
-                {% if profile_is_complete %}<span>{{ user.name }}</span>{% endif %}
+                {% if profile_is_complete %}<span>{{ member.name }}</span>{% endif %}
                 <span class="requester-email">Signed in as {{ login_email }}</span>
             </div>
         </div>
@@ -28,7 +28,7 @@
             <span class="main-menu-action__copy">Your profile is incomplete. Add your contact details, signature and void cheque to start a claim.</span>
         </a>
         {% endif %}
-        <a href="/submissions" class="main-menu-action">
+        <a href="/claims" class="main-menu-action">
             <span class="main-menu-action__title">Claim history</span>
             <span class="main-menu-action__copy">Check delivery to Finance and download reports.</span>
         </a>

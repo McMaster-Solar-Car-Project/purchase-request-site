@@ -8,7 +8,7 @@ from fastapi import Request
 
 @pytest.mark.parametrize(
     "query",
-    ["", "?drive_folder_id=foreign&excel_file=other.xlsx", f"?submission_id={uuid4()}"],
+    ["", "?drive_folder_id=foreign&excel_file=other.xlsx", f"?draft_id={uuid4()}"],
 )
 def test_report_requires_owned_submission(signed_in_client, query):
     client = signed_in_client
@@ -22,4 +22,4 @@ def test_report_requires_owned_submission(signed_in_client, query):
 
     assert client.get("/legacy-session").status_code == 200
     assert client.get("/success" + query).headers["location"] == "/dashboard"
-    assert client.get(f"/submissions/{uuid4()}/report" + query).status_code == 404
+    assert client.get(f"/claims/{uuid4()}/report" + query).status_code == 404

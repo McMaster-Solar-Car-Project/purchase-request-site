@@ -18,8 +18,8 @@ def _upload(filename: str, content: bytes, content_type: str) -> UploadFile:
 def _user():
     return SimpleNamespace(
         name="Test User",
-        email="test@example.com",
-        personal_email="transfer@example.com",
+        contact_email="test@example.com",
+        etransfer_email="transfer@example.com",
         team="Software",
         address="123 Main St",
         signature_data=b"existing signature",
@@ -34,11 +34,11 @@ def test_profile_update_rejects_oversized_signature(monkeypatch) -> None:
     monkeypatch.setattr(profile_updates, "get_settings", lambda: settings)
 
     with pytest.raises(ValueError, match="file size limit"):
-        profile_updates.update_user_profile(
+        profile_updates.update_profile(
             _user(),
             name="Test User",
-            email="test@example.com",
-            personal_email="transfer@example.com",
+            contact_email="test@example.com",
+            etransfer_email="transfer@example.com",
             team="Software",
             address="123 Main St",
             signature=_upload("signature.png", b"more than eight bytes", "image/png"),
@@ -47,11 +47,11 @@ def test_profile_update_rejects_oversized_signature(monkeypatch) -> None:
 
 def test_profile_update_rejects_mislabeled_void_cheque() -> None:
     with pytest.raises(ValueError, match="valid PDF"):
-        profile_updates.update_user_profile(
+        profile_updates.update_profile(
             _user(),
             name="Test User",
-            email="test@example.com",
-            personal_email="transfer@example.com",
+            contact_email="test@example.com",
+            etransfer_email="transfer@example.com",
             team="Software",
             address="123 Main St",
             void_cheque=_upload("cheque.pdf", b"not a pdf", "application/pdf"),
@@ -60,11 +60,11 @@ def test_profile_update_rejects_mislabeled_void_cheque() -> None:
 
 def test_profile_update_limits_text_lengths() -> None:
     with pytest.raises(ValueError):
-        profile_updates.update_user_profile(
+        profile_updates.update_profile(
             _user(),
             name="x" * 101,
-            email="test@example.com",
-            personal_email="transfer@example.com",
+            contact_email="test@example.com",
+            etransfer_email="transfer@example.com",
             team="Software",
             address="123 Main St",
         )

@@ -37,16 +37,18 @@ class Base(DeclarativeBase):
     pass
 
 
-class User(Base):
-    """User model for storing user profiles."""
+class Member(Base):
+    """Member model for storing member profiles."""
 
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     # Finance contact and e-transfer fields never identify an account.
-    email: Mapped[str] = mapped_column(String(255), nullable=False)
-    personal_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    contact_email: Mapped[str] = mapped_column("email", String(255), nullable=False)
+    etransfer_email: Mapped[str] = mapped_column(
+        "personal_email", String(255), nullable=False
+    )
     address: Mapped[str] = mapped_column(Text, nullable=False)
     team: Mapped[str] = mapped_column(String(100), nullable=False)
     # Only an explicit local admin assignment grants officer access.
@@ -71,17 +73,20 @@ class User(Base):
         return bool(self.void_cheque) and self.void_cheque.startswith(PDF_HEADER)
 
     def __repr__(self) -> str:
-        return f"<User(id={self.id}, name='{self.name}', email='{self.email}')>"
+        return f"<Member(id={self.id}, name='{self.name}', contact_email='{self.contact_email}')>"
 
 
-class UserSession(Base):
+class MemberSession(Base):
     """Server-side authenticated session backed by a hashed cookie token."""
 
     __tablename__ = "user_sessions"
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    member_id: Mapped[int] = mapped_column(
+        "user_id",
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
     skipped_invites: Mapped[list[list[str]] | None] = mapped_column(
@@ -104,7 +109,8 @@ class AuthToken(Base):
     )
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
-    user_id: Mapped[int] = mapped_column(
+    member_id: Mapped[int] = mapped_column(
+        "user_id",
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
@@ -120,8 +126,8 @@ class AuthToken(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class DraftSubmission(Base):
-    """Submission receipts, without locally saved draft contents or attachments."""
+class LegacySubmission(Base):
+    """Preserve duplicate checks for claims submitted before the draft editor."""
 
     __tablename__ = "draft_submissions"
     __table_args__ = (
@@ -131,8 +137,8 @@ class DraftSubmission(Base):
         ),
     )
 
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    member_id: Mapped[int] = mapped_column(
+        "user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     draft_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -144,8 +150,8 @@ class DraftSubmission(Base):
     )
 
 
-class Reimbursement(Base):
-    """The receipt is also the queue entry. A single commit publishes both."""
+class Claim(Base):
+    """An accepted claim doubles as its delivery queue entry."""
 
     __tablename__ = "reimbursements"
     __table_args__ = (
@@ -158,7 +164,7 @@ class Reimbursement(Base):
     )
 
     reference: Mapped[str] = mapped_column(String(36), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    member_id: Mapped[int] = mapped_column("user_id", ForeignKey("users.id"))
     idempotency_key: Mapped[str] = mapped_column(String(36))
     request_hash: Mapped[str] = mapped_column(String(64))
     accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -175,14 +181,14 @@ class Reimbursement(Base):
     last_error: Mapped[str | None]
 
 
-class Receipt(Base):
+class ReceiptRecord(Base):
     __tablename__ = "invoices"
 
     reference: Mapped[str] = mapped_column(
         ForeignKey("reimbursements.reference"), primary_key=True
     )
     number: Mapped[int] = mapped_column(primary_key=True)
-    form_number: Mapped[int]
+    report_number: Mapped[int] = mapped_column("form_number")
     vendor_name: Mapped[str]
     purchase_date: Mapped[date]
     is_usd: Mapped[bool]
@@ -194,7 +200,7 @@ class Receipt(Base):
     total_cad: Mapped[Decimal] = mapped_column(Numeric(20, 8))
 
 
-class ReceiptItem(Base):
+class LineItemRecord(Base):
     __tablename__ = "invoice_items"
     __table_args__ = (
         ForeignKeyConstraint(
@@ -235,7 +241,7 @@ class DeliveryStep(Base):
     name: Mapped[str] = mapped_column(primary_key=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     external_id: Mapped[str | None]
-    # Only one reimbursement can be authorized to create a shared month folder.
+    # Only one claim can be authorized to create a shared month folder.
     month_key: Mapped[str | None] = mapped_column(unique=True)
 
 
@@ -267,12 +273,14 @@ class ClaimDraft(Base):
         ),
     )
 
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    member_id: Mapped[int] = mapped_column(
+        "user_id", ForeignKey("users.id"), primary_key=True
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     revision: Mapped[int] = mapped_column()
     state: Mapped[str]
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    invoices: Mapped[list[dict]] = mapped_column(JSON)
+    receipts: Mapped[list[dict]] = mapped_column("invoices", JSON)
     attachments: Mapped[list[dict]] = mapped_column(JSON)
     review_hash: Mapped[str | None] = mapped_column(String(64))
     last_write: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))

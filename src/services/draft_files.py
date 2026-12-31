@@ -18,8 +18,8 @@ from starlette.datastructures import UploadFile
 from src.core.settings import get_settings
 from src.db.models import ClaimDraft
 from src.db.schema import SessionLocal, check_database
+from src.models.claims import ClaimError
 from src.models.drafts import FileSpec
-from src.models.submissions import SubmissionError
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 DOCUMENT_UPLOAD_TYPES = {
@@ -47,9 +47,7 @@ class UploadBudget:
         suffix = Path(filename).suffix.lower()
         file_type = DOCUMENT_UPLOAD_TYPES.get(suffix)
         if not file_type or (content_type or "").lower() != file_type[0]:
-            raise SubmissionError(
-                "invalid_file", f"Unsupported document type for {stem}"
-            )
+            raise ClaimError("invalid_file", f"Unsupported document type for {stem}")
 
         destination = folder / f"{stem}{suffix}"
         if destination.resolve().parent != folder:
@@ -60,17 +58,15 @@ class UploadBudget:
                 size += len(chunk)
                 self.remaining_bytes -= len(chunk)
                 if size > self.max_file_bytes:
-                    raise SubmissionError(
-                        "file_too_large", f"{stem} exceeds the file limit"
-                    )
+                    raise ClaimError("file_too_large", f"{stem} exceeds the file limit")
                 if self.remaining_bytes < 0:
-                    raise SubmissionError(
-                        "batch_too_large", "Uploads exceed the batch limit"
+                    raise ClaimError(
+                        "claim_too_large", "Uploads exceed the claim limit"
                     )
                 output.write(chunk)
         with destination.open("rb") as saved:
             if not saved.read(8).startswith(file_type[1]):
-                raise SubmissionError("invalid_file", f"Invalid file header for {stem}")
+                raise ClaimError("invalid_file", f"Invalid file header for {stem}")
         return destination
 
 
@@ -107,12 +103,12 @@ def _volume_lock(root: Path, mode: int):
         os.close(fd)
 
 
-def directory(user_id: int, key: str) -> Path:
-    return get_settings().sessions_root.resolve() / f"draft-{user_id}-{UUID(key)}"
+def directory(member_id: int, key: str) -> Path:
+    return get_settings().sessions_root.resolve() / f"draft-{member_id}-{UUID(key)}"
 
 
 def verified_file(draft: ClaimDraft, doc: dict) -> Path:
-    folder = directory(draft.user_id, draft.id)
+    folder = directory(draft.member_id, draft.id)
     path = folder / (str(UUID(doc["id"])) + Path(doc["name"]).suffix.lower())
     if (
         path.resolve().parent != folder
@@ -120,7 +116,7 @@ def verified_file(draft: ClaimDraft, doc: dict) -> Path:
         or path.stat().st_size != doc["size"]
         or checksum(path) != doc["sha256"]
     ):
-        raise SubmissionError(
+        raise ClaimError(
             "missing_attachment",
             "A receipt could not be verified. Replace the affected file.",
         )
@@ -128,27 +124,27 @@ def verified_file(draft: ClaimDraft, doc: dict) -> Path:
 
 
 @contextmanager
-def stage(user_id: int, key: str, spec: FileSpec, upload: UploadFile, used: int):
+def stage(member_id: int, key: str, spec: FileSpec, upload: UploadFile, used: int):
     settings = get_settings()
-    folder = directory(user_id, key)
+    folder = directory(member_id, key)
     budget = UploadBudget(
-        settings.max_upload_file_bytes, settings.max_submission_upload_bytes - used
+        settings.max_upload_file_bytes, settings.max_claim_upload_bytes - used
     )
     with _volume_lock(folder.parent, fcntl.LOCK_SH):
         folder.mkdir(mode=0o700, exist_ok=True)
         if folder.is_symlink():
-            raise SubmissionError("invalid_file", "Invalid draft directory")
+            raise ClaimError("invalid_file", "Invalid draft directory")
         ident = str(uuid4())
         name = Path((upload.filename or "").replace("\\", "/")).name
         if not name or len(name) > 255 or not name.isprintable():
-            raise SubmissionError(
+            raise ClaimError(
                 "invalid_file", "Choose a file with a shorter, printable name."
             )
         path = budget.save(upload.file, name, upload.content_type, folder, ident)
         with path.open("rb") as stream:
             os.fsync(stream.fileno())
         if path.stat().st_size != spec.size or checksum(path) != spec.sha256:
-            raise SubmissionError(
+            raise ClaimError(
                 "interrupted_upload", "The upload was incomplete. Try again."
             )
         _sync_directory(folder)

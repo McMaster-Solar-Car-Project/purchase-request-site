@@ -79,7 +79,7 @@
                     <span class="text-danger">No sign-in email</span>
                     {% endif %}
                     {% if m.team %}<span>{{ m.team }}</span>{% endif %}
-                    {% if m.email and m.email != m.login_email %}<span>Finance: {{ m.email }}</span>{% endif %}
+                    {% if m.contact_email and m.contact_email != m.login_email %}<span>Finance: {{ m.contact_email }}</span>{% endif %}
                 </p>
                 {% if not m.login_email %}
                 <p class="text-danger">An operator must verify this member’s sign-in address.</p>

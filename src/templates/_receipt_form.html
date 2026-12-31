@@ -28,7 +28,7 @@
 {% endmacro %}
 
 {% macro line_item() %}
-<div class="purchase-line">
+<div class="line-item">
     {{ field("name","Item",placeholder="Item name") }}
     {{ field("usage","Purpose",placeholder="What was it for?") }}
     {{ field("quantity","Qty","numeric") }}
@@ -39,8 +39,8 @@
 </div>
 {% endmacro %}
 
-{% macro purchase(limit) %}
-<details class="purchase">
+{% macro receipt(limit) %}
+<details class="receipt">
     <summary>
         <span class="ordinal"></span>
         <span class="receipt-info"><strong class="vendor"></strong><small class="when"></small></span>

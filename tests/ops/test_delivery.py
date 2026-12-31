@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.util import CommandError
 from openpyxl import load_workbook
 from sqlalchemy import event
 from sqlalchemy.orm import sessionmaker
@@ -20,10 +21,10 @@ from starlette.datastructures import Headers, UploadFile
 
 from src.core.business_time import business_time
 from src.core.settings import get_settings
-from src.db.models import DeliveryStep, Reimbursement, User
+from src.db.models import Claim, DeliveryStep, Member
 from src.models.drafts import DraftContents, FileSpec
+from src.services import claim_workflow as workflow
 from src.services import delivery, drafts
-from src.services import submission_workflow as workflow
 from src.services.finance import SheetRow
 from tests.ops.failed_delivery import reviewed
 
@@ -37,10 +38,10 @@ def queue(db, tmp_path, monkeypatch):
     monkeypatch.setattr(get_settings(), "sessions_root", tmp_path)
     with factory.begin() as session:
         session.add(
-            User(
+            Member(
                 name="Test",
-                email="synthetic@example.org",
-                personal_email="pay@example.org",
+                contact_email="synthetic@example.org",
+                etransfer_email="pay@example.org",
                 address="Address",
                 team="Team",
                 enabled=True,
@@ -55,18 +56,18 @@ def queue(db, tmp_path, monkeypatch):
 
 def submit():
     key, token = reviewed(workflow.SessionLocal)
-    return workflow.accept_submission(1, key, 2, review_token=token)
+    return workflow.accept_claim(1, key, 2, review_token=token)
 
 
 def expire(queue):
     with queue.begin() as session:
-        session.query(Reimbursement).one().available_at = datetime.now(UTC) - timedelta(
+        session.query(Claim).one().available_at = datetime.now(UTC) - timedelta(
             seconds=1
         )
 
 
 def run_once(remote):
-    work = delivery.claim()
+    work = delivery.acquire_lease()
     assert work
     delivery.deliver(work, remote)
 
@@ -97,6 +98,18 @@ class Fake:
         return self.ids[key]
 
 
+def test_downgrade_waits_for_claims_that_need_the_new_worker(queue):
+    config = Config("alembic.ini")
+    submit()
+    with pytest.raises(CommandError, match="Finish delivering"):
+        command.downgrade(config, "0009_draft_retries")
+
+    run_once(Fake())
+    command.downgrade(config, "0009_draft_retries")
+    with queue() as db:
+        assert db.query(Claim).one().status == "delivered"
+
+
 def test_two_simultaneous_acceptances_and_claims(queue, tmp_path, monkeypatch):
     key, token = reviewed(queue)
     barrier = Barrier(2)
@@ -110,7 +123,7 @@ def test_two_simultaneous_acceptances_and_claims(queue, tmp_path, monkeypatch):
     with ThreadPoolExecutor(2) as pool:
         results = list(
             pool.map(
-                lambda _: workflow.accept_submission(1, key, 2, review_token=token),
+                lambda _: workflow.accept_claim(1, key, 2, review_token=token),
                 range(2),
             )
         )
@@ -118,20 +131,20 @@ def test_two_simultaneous_acceptances_and_claims(queue, tmp_path, monkeypatch):
         assert sum(r.created for r in results) == 1
         assert len(list(tmp_path.glob("batch-*"))) == 1
         with queue() as session:
-            assert session.query(Reimbursement).one().reference == results[0].reference
+            assert session.query(Claim).one().reference == results[0].reference
             assert drafts.active(session, 1) is None
-        claims = list(pool.map(lambda _: delivery.claim(), range(2)))
+        claims = list(pool.map(lambda _: delivery.acquire_lease(), range(2)))
         assert sum(bool(c) for c in claims) == 1
     stale = next(c for c in claims if c)
     expire(queue)
-    current = delivery.claim()
+    current = delivery.acquire_lease()
     assert current and current.token != stale.token
     remote = Fake()
     delivery.deliver(stale, remote)
     assert not remote.writes
     delivery.deliver(current, remote)
     with queue() as db:
-        assert db.query(Reimbursement).one().status == "delivered"
+        assert db.query(Claim).one().status == "delivered"
 
 
 def test_lost_lease_during_network_call_cannot_advance_or_rewrite(queue):
@@ -146,10 +159,10 @@ def test_lost_lease_during_network_call_cannot_advance_or_rewrite(queue):
     remote = Paused()
     run_once(remote)
     with queue() as db:
-        assert db.query(Reimbursement).one().status == "needs_review"
+        assert db.query(Claim).one().status == "needs_review"
         assert db.query(DeliveryStep).one().external_id is None
     assert len(remote.writes) == 1
-    assert delivery.claim() is None
+    assert delivery.acquire_lease() is None
 
 
 @pytest.mark.parametrize("lost", [1, 2, 4, 7])
@@ -157,11 +170,11 @@ def test_partial_delivery_recovers_exact_write(queue, lost):
     submit()
     remote = Fake(lost)
     run_once(remote)
-    assert len(remote.writes) == lost and delivery.claim() is None
+    assert len(remote.writes) == lost and delivery.acquire_lease() is None
     expire(queue)
     run_once(remote)
     with queue() as db:
-        assert db.query(Reimbursement).one().status == "delivered"
+        assert db.query(Claim).one().status == "delivered"
         assert db.query(DeliveryStep).count() == 7
     assert len(remote.writes) == len(remote.ids) == 7
 
@@ -176,11 +189,11 @@ def test_backoff_is_bounded(queue, caplog):
     remote = Offline()
     for _ in range(delivery.MAX_ATTEMPTS):
         run_once(remote)
-        assert delivery.claim() is None
+        assert delivery.acquire_lease() is None
         expire(queue)
-    assert not remote.writes and delivery.claim() is None
+    assert not remote.writes and delivery.acquire_lease() is None
     with queue() as db:
-        assert db.query(Reimbursement).one().status == "needs_review"
+        assert db.query(Claim).one().status == "needs_review"
     assert caplog.text.count("Delivery retry scheduled") == delivery.MAX_ATTEMPTS - 1
     assert caplog.text.count("Delivery needs review") == 1
     assert (
@@ -193,12 +206,12 @@ def test_backoff_is_bounded(queue, caplog):
 def test_expired_final_lease_reports_review_once(queue, caplog):
     receipt = submit()
     with queue.begin() as db:
-        job = db.query(Reimbursement).one()
+        job = db.query(Claim).one()
         job.attempts = delivery.MAX_ATTEMPTS
         job.status = "delivering"
     expire(queue)
-    assert delivery.claim() is None
-    assert delivery.claim() is None
+    assert delivery.acquire_lease() is None
+    assert delivery.acquire_lease() is None
     assert caplog.text.count("Delivery needs review") == 1
     assert receipt.reference in caplog.text and "LeaseExpired" in caplog.text
 
@@ -213,7 +226,7 @@ def test_database_failure_before_commit_does_not_publish(queue, tmp_path, monkey
     monkeypatch.setattr(workflow, "_publish", fail)
     with pytest.raises(RuntimeError):
         submit()
-    assert delivery.claim() is None
+    assert delivery.acquire_lease() is None
     assert not list(tmp_path.glob("batch-*"))
     assert len(list(tmp_path.glob("draft-*"))) == 1
 
@@ -226,10 +239,10 @@ def test_commit_ack_loss_retains_referenced_files(queue, tmp_path):
 
     event.listen(queue, "after_commit", interrupt, once=True)
     with pytest.raises(RuntimeError):
-        workflow.accept_submission(1, key, 2, review_token=token)
-    result = workflow.accept_submission(1, key, 2, review_token=token)
+        workflow.accept_claim(1, key, 2, review_token=token)
+    result = workflow.accept_claim(1, key, 2, review_token=token)
     assert not result.created and result.reference
-    folder = workflow.batch_folder(tmp_path, result.reference)
+    folder = workflow.claim_folder(tmp_path, result.reference)
     os.utime(folder, (0, 0))
     assert workflow.clean_orphans(apply=True) == []
     assert (folder / "1_Vendor.pdf").read_bytes() == b"%PDF-file"
@@ -238,12 +251,12 @@ def test_commit_ack_loss_retains_referenced_files(queue, tmp_path):
 def test_corrupt_file_halts_before_upload(queue, tmp_path):
     ref = submit().reference
     assert ref
-    (workflow.batch_folder(tmp_path, ref) / "1_Vendor.pdf").write_bytes(b"changed")
+    (workflow.claim_folder(tmp_path, ref) / "1_Vendor.pdf").write_bytes(b"changed")
     remote = Fake()
     run_once(remote)
     assert len(remote.writes) == 2
     with queue() as db:
-        assert db.query(Reimbursement).one().status == "needs_review"
+        assert db.query(Claim).one().status == "needs_review"
 
 
 def test_original_toronto_month_on_delayed_retry(queue, tmp_path, monkeypatch):
@@ -256,7 +269,7 @@ def test_original_toronto_month_on_delayed_retry(queue, tmp_path, monkeypatch):
     monkeypatch.setattr(workflow, "datetime", Clock)
     ref = submit().reference
     assert ref
-    folder = workflow.batch_folder(tmp_path, ref)
+    folder = workflow.claim_folder(tmp_path, ref)
     book = load_workbook(next(folder.glob("March31-2024-ExpenseReport-*.xlsx")))
     assert book.active["F2"].value == "2024-03-31"
     assert book.active["B6"].value.date().isoformat() == "2024-01-01"
@@ -285,11 +298,11 @@ def test_toronto_dst(instant, local):
     assert business_time(datetime.fromisoformat(instant)).isoformat() == local
 
 
-def test_parallel_batches_cannot_both_create_month(queue):
+def test_parallel_claims_cannot_both_create_month(queue):
     submit()
     submit()
-    first = delivery.claim()
-    second = delivery.claim()
+    first = delivery.acquire_lease()
+    second = delivery.acquire_lease()
     assert first and second
     barrier = Barrier(2)
 
@@ -307,16 +320,16 @@ def test_parallel_batches_cannot_both_create_month(queue):
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda claim: delivery.deliver(claim, remote), [first, second]))
     with queue.begin() as db:
-        assert db.query(Reimbursement).filter_by(status="delivered").count() == 1
-        db.query(Reimbursement).filter_by(status="received").one().available_at = (
-            datetime.now(UTC) - timedelta(seconds=1)
-        )
+        assert db.query(Claim).filter_by(status="delivered").count() == 1
+        db.query(Claim).filter_by(status="received").one().available_at = datetime.now(
+            UTC
+        ) - timedelta(seconds=1)
     available = Fake()
     available.ids = remote.ids
     available.writes = remote.writes
     run_once(available)
     with queue() as db:
-        assert db.query(Reimbursement).filter_by(status="delivered").count() == 2
+        assert db.query(Claim).filter_by(status="delivered").count() == 2
         assert len(available.writes) == 13
         folders = db.query(DeliveryStep).filter_by(name="folder").all()
         assert len({step.external_id for step in folders}) == 2
@@ -328,7 +341,7 @@ def test_only_one_writer_can_save_a_draft_revision(queue):
     from fastapi import HTTPException
 
     key = str(uuid4())
-    body = DraftContents(invoices=[])
+    body = DraftContents(receipts=[])
     with queue() as session:
         drafts.save(session, drafts.Write(1, key, 0, str(uuid4())), body)
     barrier = Barrier(2)
@@ -350,10 +363,10 @@ def test_only_one_writer_can_save_a_draft_revision(queue):
 def test_overlapping_upload_retries_publish_one_revision(queue, monkeypatch):
     key, _ = reviewed(queue)
     with queue() as session:
-        invoice_id = drafts.locked(session, 1, str(key), 2).invoices[0]["id"]
+        receipt_id = drafts.locked(session, 1, str(key), 2).receipts[0]["id"]
     content = b"%PDF-replacement"
     spec = FileSpec(
-        invoice_id=invoice_id,
+        receipt_id=receipt_id,
         kind="receipt",
         size=len(content),
         sha256=hashlib.sha256(content).hexdigest(),
@@ -393,16 +406,16 @@ def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch):
         with queue() as session:
             draft = drafts.locked(session, 1, str(key), 2)
             body = DraftContents.model_validate(
-                {"invoices": [{**draft.invoices[0], "vendor_name": "New vendor"}]}
+                {"receipts": [{**draft.receipts[0], "vendor_name": "New vendor"}]}
             )
             drafts.save(session, drafts.Write(1, str(key), 2, str(uuid4())), body)
         publish(*args)
 
     monkeypatch.setattr(workflow, "_close_review", concurrent_publish)
-    with pytest.raises(workflow.SubmissionConflictError):
-        workflow.accept_submission(1, key, 2, review_token=token)
+    with pytest.raises(workflow.ClaimConflictError):
+        workflow.accept_claim(1, key, 2, review_token=token)
     with queue() as session:
-        assert session.query(Reimbursement).count() == 0
+        assert session.query(Claim).count() == 0
         active = drafts.active(session, 1)
-        assert active and active.invoices[0]["vendor_name"] == "New vendor"
+        assert active and active.receipts[0]["vendor_name"] == "New vendor"
     assert not list(tmp_path.glob("batch-*"))
