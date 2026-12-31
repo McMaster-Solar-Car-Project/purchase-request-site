@@ -49,12 +49,12 @@ class User(Base):
     personal_email: Mapped[str] = mapped_column(String(255), nullable=False)
     address: Mapped[str] = mapped_column(Text, nullable=False)
     team: Mapped[str] = mapped_column(String(100), nullable=False)
-    # Retained from the original member directory. Roles do not grant access.
+    # Only an explicit local admin assignment grants officer access.
     role: Mapped[str] = mapped_column(Text, server_default="member")
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    firebase_uid: Mapped[str | None] = mapped_column(String(255), unique=True)
-    login_email: Mapped[str | None] = mapped_column(String(255))
+    login_email: Mapped[str | None] = mapped_column(String(255), unique=True)
+    password_hash: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false"
     )
@@ -72,6 +72,52 @@ class User(Base):
 
     def __repr__(self) -> str:
         return f"<User(id={self.id}, name='{self.name}', email='{self.email}')>"
+
+
+class UserSession(Base):
+    """Server-side authenticated session backed by a hashed cookie token."""
+
+    __tablename__ = "user_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    skipped_invites: Mapped[list[list[str]] | None] = mapped_column(
+        JSON(none_as_null=True), deferred=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class AuthToken(Base):
+    """Single-use hashed invite and password-reset tokens."""
+
+    __tablename__ = "auth_tokens"
+    __table_args__ = (
+        CheckConstraint("purpose IN ('invite', 'reset')", name="auth_token_purpose"),
+    )
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+        unique=True,
+    )
+    purpose: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DraftSubmission(Base):

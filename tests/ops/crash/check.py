@@ -21,7 +21,7 @@ from src.db.models import (
     Reimbursement,
 )
 from src.db.schema import SessionLocal, User
-from src.services.accounts import firebase
+from src.services.accounts import hash_password
 from src.services.submission_workflow import batch_folder, checksum
 
 assert os.getenv("DATABASE_URL") == "postgresql://postgres@postgres/postgres"
@@ -56,27 +56,17 @@ def post():
             response.raise_for_status()
             return response.text.split('name="csrf_token" value="')[1].split('"')[0]
 
-        host = os.environ["FIREBASE_AUTH_EMULATOR_HOST"]
-        assert host == "firebase:9099" and firebase().emulated
-        emulator = f"http://{host}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=local-only"
-        response = http.post(
-            emulator,
-            json={
-                "email": EMAIL,
-                "password": "LocalOnly123!",
-                "returnSecureToken": True,
-            },
-            timeout=5,
-        )
-        response.raise_for_status()
         login = http.post(
             ORIGIN + "/login",
-            data={"csrf_token": token("/login")},
-            headers={"Authorization": "Bearer " + response.json()["idToken"]},
+            data={
+                "csrf_token": token("/login"),
+                "email": EMAIL,
+                "password": "LocalOnly123!",
+            },
             timeout=5,
             allow_redirects=False,
         )
-        assert login.status_code == 204
+        assert login.status_code == 303 and login.headers["Location"] == "/home"
         data = {
             "csrf_token": token("/dashboard"),
             "draft_owner_id": "1",
@@ -132,18 +122,13 @@ def status():
 
 
 def start():
-    api = firebase()
-    assert api.emulated and os.environ["FIREBASE_PROJECT_ID"] == "demo-purchase"
-    api.create_user(
-        uid="purchase:1", email=EMAIL, password="LocalOnly123!", email_verified=True
-    )
-    api.set_custom_user_claims("purchase:1", {"purchase_member": 1})
     with SessionLocal.begin() as db:
         db.add(
             User(
                 name="Original",
                 email=EMAIL,
                 login_email=EMAIL,
+                password_hash=hash_password("LocalOnly123!"),
                 enabled=True,
                 personal_email="pay@example.com",
                 team="Test",

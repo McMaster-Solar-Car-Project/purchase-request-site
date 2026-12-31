@@ -61,9 +61,10 @@ lefthook install
 
 ### 3. Environment Variables
 
-Copy `.env.example` to `.env`. For local work, use a disposable PostgreSQL database
-and the Firebase Auth emulator. Keep the emulator on loopback. Its tokens are unsigned.
-Set `PUBLIC_ORIGIN` to the browser origin, including the port.
+Copy `.env.example` to `.env`. Use a disposable PostgreSQL database and a
+loopback `PUBLIC_ORIGIN` including the port. Keep `GMAIL_OAUTH_JSON` empty in
+testing. The browser suite runs its own Compose project with synthetic members
+and captures mail inside the test container.
 
 Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, filter by
 `account_email:"member@example.com"` to see when that account logged in or successfully submitted a purchase request.
@@ -77,20 +78,21 @@ port. The old HTTP listener redirects to sign-in.
 
 **Important**: Run the application only with Docker. Do not run it with `uvicorn` directly.
 
-With local settings, start the web app and emulator without the delivery worker.
+With the local database ready, start just the web app.
 
 ```bash
-docker compose --env-file .env -f docker-compose.yml -f tests/ops/firebase.yml build app firebase
+docker compose --env-file .env build app
 docker compose --env-file .env run --rm --no-deps app alembic upgrade head
-docker compose --env-file .env -f docker-compose.yml -f tests/ops/firebase.yml up -d firebase app
+docker compose --env-file .env up -d app
 ```
 
-For production, enable Firebase email/password, disable end-user account creation and
-deletion, and enable email enumeration protection. Use the matching web API key and
-set `GOOGLE_SETTINGS__*` from one service account in the Firebase project. Clear
-both emulator variables. Serve the site over HTTPS and trust only your reverse proxy.
+FastAPI authenticates members with Argon2id and PostgreSQL sessions.
+Use HTTPS in production, set `PUBLIC_ORIGIN` to the external origin, and
+trust forwarded headers only from the reverse proxy. Disable query-string
+logging at the proxy, especially on `/set-password`. Keep Uvicorn access
+logging off. Set a stable random `SESSION_SECRET` of at least 32 characters.
 
-Grant Firebase Authentication Admin, enable Sheets and Drive, and give the service
+Set `GOOGLE_SETTINGS__*` for the service account, enable Sheets and Drive and give the
 account edit access to the Finance spreadsheet. For a Shared Drive, grant access
 to the destination folder too and leave `DRIVE_OAUTH_JSON` empty.
 The worker rejects a nonempty `DRIVE_SERVICE_ACCOUNT_JSON` from the old uploader.
@@ -143,34 +145,39 @@ uv run python -m ops.authorize_google --service gmail --client /private/client.j
 Set `GMAIL_OAUTH_JSON` to the single-quoted, one-line output in the production
 app environment. The grant allows sending and verifies the sender's address.
 Keep mailbox access limited to trusted administrators. Sent mail contains
-working reset links until used or expired. Firebase still generates and
-redeems the links. The app limits requests per address and IP in memory.
-It sends in the background and logs Gmail acceptance or the failure stage.
-An interrupted send needs a new request. Clear the setting and recreate the
-app to switch back to Firebase delivery. Local tests use the emulator.
+working links until used or expired. The web app sends through the Gmail API.
+Only the worker gets the Drive grant. Existing passwords work during Gmail outages.
 
-### Adding a member
+### Member access
 
-1. In Firebase Console, open **Authentication → Users → Add user**. Enter the
-   approved email and generate a unique random password. Don't share it.
-2. Ask the member to enter that email on the site, choose **Set or reset
-   password**, follow the email link and sign in.
-3. The first verified sign-in creates a blank Neon profile linked to the Firebase
-   UID. The member can then choose **Complete profile**. Disable access in
-   Firebase when someone leaves. Recreating a login won't recover old claims.
+Open **Admin dashboard → Members**. For an existing profile, confirm the
+member ID and sign-in address with the club, then choose **Enable and invite**.
+For new members, enter up to 50 approved addresses and choose **Send invitations**.
+Each new account gets a separate profile. The results page lists skipped
+addresses and the reason for each skip once. Existing profiles stay unchanged.
+Only the approved sign-in address receives password links.
 
-Use a dedicated Firebase project for the site. The app checks that public signup
-is disabled before accepting a password-only account without a grant. Firebase
-user records don't identify who created the account. If signup was ever open,
-review those accounts first. Keep imported members' `purchase:<id>` UIDs and
-matching `purchase_member` claims intact. They link verified logins to the
-original Neon profiles.
+Refresh to check whether Gmail accepted the email. Background sends can be
+interrupted. Use **Resend invitation** or **Email reset link** if needed.
+Members can also choose **Set or reset password**. Invitations last seven
+days and resets last 20 minutes. Only the newest link works. Resetting a
+password signs out all devices and requires a fresh login. Disabling access
+also revokes links and sessions, and preserves claims.
 
-The operator CLI (`uv run python -m src.accounts`) still supports `lookup EMAIL`,
-`disable ID` and `enable ID` from a trusted environment. To resume an interrupted
-CLI invitation, repeat `invite-new EMAIL` with the same address.
+Use **Make admin** for an active member. Keep two officers active for handoff.
+For ambiguous or missing addresses, verify identity outside the site first.
+Only a trusted operator can change a sign-in address. From the deployment
+directory, run `./dc run --rm --no-deps app python -m src.accounts` with one of
+these commands.
 
-### Reimbursement amounts
+- `lookup EMAIL` finds candidate IDs by login or Finance contact.
+- `set-email ID EMAIL` replaces a sign-in address, clears the password, and
+  revokes sessions and links. Enable the account if needed, then use
+  `send-link ID` to email a new invitation.
+- `enable ID` and `disable ID` change access. `invite-new EMAIL` creates a new
+  profile. `make-admin EMAIL` bootstraps an officer at an existing login.
+
+### Reimbursement amounts### Reimbursement amounts
 
 Keep full decimal precision through item totals, discounts, tax and shipping.
 For USD receipts, use the actual CAD charge and keep the original charge for
@@ -286,11 +293,31 @@ The project uses Lefthook for git hooks. These run automatically on commit:
 
 ## Deployment
 
+**First local login release only.** Migration `0008_local_auth` removes Firebase
+IDs, retires old sessions and closes all existing accounts for approval.
+It keeps member IDs, documents, drafts and claims. It clears ambiguous duplicate
+login addresses and removes legacy admin privileges. It sends no emails.
+
+1. Pause writes, drain deliveries and verify a restorable Neon backup and a
+   matching private file backup. Keep the old release for rollback.
+2. Confirm `PUBLIC_ORIGIN` and the app's Gmail grant. Set
+   `LOCAL_AUTH_CUTOVER=0008_local_auth` in the droplet's private `.env`
+   for this release. Run the manual workflow below, then remove this setting.
+3. Use `lookup` to confirm the first officer's existing ID. Correct the login
+   with `set-email` if needed. Run `make-admin EMAIL` to send the activation
+   link. Test sign-in, reset and claim ownership before reopening. Approve
+   returning members from the dashboard. No Firebase passwords transfer.
+4. If activation fails after the migration commits, keep writes paused.
+   Restoring the old image requires restoring the matching database backup.
+   Retain the old Firebase configuration until the rollback window closes.
+   Publish the updated privacy page separately when switching sign-in.
+
 Run **Build and Deploy to Production** manually from `main`. Use `prepare_only`
 to pull the exact image and validate Compose while the site stays online.
-A full release briefly stops the app and worker to fit the droplet's memory
-limit. It checks credentials locally, runs Alembic once and waits for both
-services to become healthy. Back up Neon before schema changes.
+A full release checks the credential configuration, private storage and
+database cutover requirements while both services are still running. It then
+stops the app and worker to fit the droplet's memory limit, runs Alembic once
+and waits for both services to become healthy. Back up Neon before schema changes.
 
 The droplet keeps `.env`, `runtime.yml` and `tls.yml` in
 `/home/raj/purchase-firebase`. Run `./dc ps` there to check the site.

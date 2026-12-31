@@ -18,6 +18,7 @@ from src.core.assets import STATIC_ASSET_PREFIX, STATIC_DIRECTORY
 from src.core.logging_utils import configure_logging, configure_sentry
 from src.core.settings import get_settings
 from src.db.schema import check_database
+from src.routers.admin import router as admin_router
 from src.routers.auth import router as auth_router
 from src.routers.dashboard import router as dashboard_router
 from src.routers.dashboard import submit_all_requests
@@ -27,7 +28,6 @@ from src.routers.home import router as home_router
 from src.routers.profile import router as profile_router
 from src.routers.success import router as success_router
 from src.routers.utils import AuthRedirect, limiter, require_csrf, templates
-from src.services.accounts import firebase_app
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -41,7 +41,6 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     settings = get_settings()
     if settings.is_testing:
         settings.require_google_settings()
-    firebase_app()
     settings.prepare_sessions_root()
     configure_sentry(settings.sentry_dsn)
     try:
@@ -55,10 +54,17 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
 
 
 def handle_exceed_limit(request: Request, exc: Exception):
-    """Answer the login exchange without redirecting a bearer token."""
+    """Return 429 cleanly for both JSON and HTML form endpoints."""
     if not isinstance(exc, RateLimitExceeded):
         raise exc
-    return JSONResponse({"error": "rate_limited"}, status_code=429)
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"error": "rate_limited"}, status_code=429)
+    return templates.TemplateResponse(
+        request=request,
+        name="error.html",
+        context={"rate_limited": True},
+        status_code=429,
+    )
 
 
 def home():
@@ -95,8 +101,6 @@ def http_exception_handler(request: Request, exc: Exception):
             else exc.detail
         )
         return JSONResponse({"detail": detail}, status_code=exc.status_code)
-    if request.url.path == "/login" and exc.status_code == 403:
-        return JSONResponse({"error": "form_expired"}, status_code=403)
     if exc.status_code == 503:
         return templates.TemplateResponse(
             request=request,
@@ -108,7 +112,10 @@ def http_exception_handler(request: Request, exc: Exception):
         return templates.TemplateResponse(
             request=request,
             name="error.html",
-            context={"form_expired": True},
+            context={
+                "form_expired": True,
+                "admin_required": exc.detail == "Admin access required.",
+            },
             status_code=403,
         )
     return templates.TemplateResponse(
@@ -145,12 +152,12 @@ def create_app() -> FastAPI:
     application.add_middleware(
         SessionMiddleware,
         secret_key=session_secret,
-        session_cookie="__Host-purchase-v4"
+        session_cookie="__Host-purchase-v5"
         if settings.is_production
-        else "purchase-v4",
+        else "purchase-v5",
         https_only=settings.is_production,
         same_site="lax",
-        max_age=60 * 60 * 24,
+        max_age=60 * 60 * 24 * 14,
     )
 
     @application.middleware("http")
@@ -184,6 +191,7 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(auth_router)
+    application.include_router(admin_router)
     application.include_router(home_router)
     application.include_router(dashboard_router)
     if settings.is_testing:

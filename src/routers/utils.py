@@ -7,18 +7,21 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.templating import Jinja2Templates
 from slowapi import Limiter
 from slowapi.util import get_remote_address
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.core.assets import STATIC_ASSET_PREFIX
 from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
-from src.db.schema import User, get_db
+from src.db.schema import get_db
 from src.services import accounts
 
 
-def template_context(request: Request) -> dict[str, str]:
+def template_context(request: Request) -> dict[str, object]:
     token = request.session.setdefault("csrf", secrets.token_urlsafe(32))
-    return {"static_asset_prefix": STATIC_ASSET_PREFIX, "csrf_token": token}
+    return {
+        "static_asset_prefix": STATIC_ASSET_PREFIX,
+        "csrf_token": token,
+        "is_admin": getattr(request.state, "is_admin", False),
+    }
 
 
 templates = Jinja2Templates(
@@ -68,36 +71,32 @@ class AuthRedirect(Exception):  # noqa: N818
 class Principal(NamedTuple):
     id: int
     login_email: str
+    role: str
     session_version: int
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "admin"
 
 
 def current_member(request: Request, db: Session = Depends(get_db)) -> Principal:
-    user_id = request.session.get("user_id")
-    version = request.session.get("version")
-    uid = request.session.get("uid")
-    signed_in = request.session.get("auth_time")
-    if (
-        type(user_id) is int
-        and type(version) is int
-        and isinstance(uid, str)
-        and type(signed_in) is int
-    ):
-        try:
-            identity = accounts.active_identity(uid, signed_in, linked_only=True)
-        except HTTPException as exc:
-            if exc.status_code == 503:
-                raise
-        else:
-            row = db.execute(
-                select(User.id, User.login_email, User.session_version).where(
-                    User.id == user_id,
-                    User.enabled,
-                    User.session_version == version,
-                    User.firebase_uid == uid,
-                    User.login_email == identity.email,
-                )
-            ).one_or_none()
-            if row and row.login_email and identity.approval in ("new", row.id):
-                return Principal(row.id, row.login_email, row.session_version)
+    sid = request.session.get("sid")
+    csrf = request.session.get("csrf")
+    if isinstance(sid, str) and isinstance(csrf, str):
+        loaded = accounts.load_session(db, sid, csrf)
+        if loaded is not None:
+            user, _session = loaded
+            assert user.login_email is not None
+            principal = Principal(
+                user.id, user.login_email, user.role, user.session_version
+            )
+            request.state.is_admin = principal.is_admin
+            return principal
     request.session.clear()
     raise AuthRedirect()
+
+
+def require_admin(account: Principal = Depends(current_member)) -> Principal:
+    if not account.is_admin:
+        raise HTTPException(403, "Admin access required.")
+    return account

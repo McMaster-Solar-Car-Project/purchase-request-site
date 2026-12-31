@@ -1,114 +1,100 @@
-"""Invite a new member, find an existing ID or manage local access."""
+"""Manage local accounts from a trusted operator shell. Never print password links."""
 
 import argparse
-from hashlib import sha256
 
-from fastapi import HTTPException
-from firebase_admin import auth
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select
 
 from src.core.identity import normalize_email
 from src.db.schema import SessionLocal, User
-from src.services.accounts import provider
-
-
-def address_match(address: str):
-    return or_(
-        func.lower(User.login_email) == address,
-        func.lower(func.trim(User.email)) == address,
-    )
-
-
-def invite_new(address: str) -> None:
-    # Reserve a stable UID so an interrupted create can be resumed. Never
-    # grant access to a pre-existing identity found by email alone.
-    uid = "invite:" + sha256(address.encode()).hexdigest()
-    with SessionLocal() as db:
-        match = db.scalar(
-            select(User.id).where(or_(address_match(address), User.firebase_uid == uid))
-        )
-        if match is not None:
-            raise SystemExit(
-                "Possible existing member. Use lookup and verify ownership first."
-            )
-    with provider() as api:
-        try:
-            user = api.get_user(uid)
-        except auth.UserNotFoundError:
-            user = api.create_user(uid=uid, email=address, email_verified=False)
-        if (
-            user.uid != uid
-            or user.disabled
-            or normalize_email(user.email or "") != address
-            or user.email_verified
-            or user.custom_claims
-            or any(p.provider_id != "password" for p in user.provider_data)
-        ):
-            raise SystemExit("Existing Firebase identity. Check its approval first.")
-        grant = {"purchase_member": "new"}
-        api.set_custom_user_claims(uid, grant)
-        current = api.get_user(uid)
-        if (
-            current.uid != uid
-            or current.disabled
-            or normalize_email(current.email or "") != address
-            or current.custom_claims != grant
-        ):
-            raise SystemExit("Approval unconfirmed. Check the Firebase identity.")
+from src.services import accounts, reset_email
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser(
-        "invite-new",
-        help="Approve a blank profile. The member uses Set or reset password.",
-    ).add_argument("email")
-    actions.add_parser(
-        "lookup", help="Find candidate IDs by previous sign-in or Finance address"
-    ).add_argument("email")
-    for action in ("disable", "enable"):
-        actions.add_parser(
-            action, help=f"{action.title()} a linked member locally"
-        ).add_argument("user_id", type=int)
+    for action, help_text in (
+        ("lookup", "Find profiles by sign-in or Finance address."),
+        ("invite-new", "Create a new member and email an invitation."),
+        ("make-admin", "Enable an existing officer by verified sign-in address."),
+    ):
+        actions.add_parser(action, help=help_text).add_argument("email")
+    for action in ("enable", "disable", "send-link"):
+        actions.add_parser(action).add_argument("user_id", type=int)
+    change = actions.add_parser(
+        "set-email",
+        help="Replace a verified member's login and retire their credentials.",
+    )
+    change.add_argument("user_id", type=int)
+    change.add_argument("email")
     args = parser.parse_args()
-    if args.action == "invite-new":
-        address = normalize_email(args.email)
-        if not address:
-            raise SystemExit("Provide a valid personal email address.")
-        try:
-            invite_new(address)
-        except HTTPException:
-            raise SystemExit(
-                "Approval unconfirmed. Check Firebase and retry with the same email."
-            ) from None
-        print("Account approved. Use Set or reset password on the sign-in page.")
-        return
-    with SessionLocal.begin() as db:
-        if args.action in ("disable", "enable"):
-            member_id = db.scalar(
-                update(User)
-                .where(User.id == args.user_id, User.firebase_uid.is_not(None))
-                .values(
-                    enabled=args.action == "enable",
-                    session_version=User.session_version + 1,
+    try:
+        with SessionLocal.begin() as db:
+            if args.action == "lookup":
+                address = args.email.strip().lower()
+                rows = db.execute(
+                    select(
+                        User.id, User.name, User.login_email, User.role, User.enabled
+                    )
+                    .where(
+                        or_(
+                            User.login_email == address,
+                            func.lower(func.trim(User.email)) == address,
+                        )
+                    )
+                    .order_by(User.id)
                 )
-                .returning(User.id)
+                for member_id, name, email, role, enabled in rows:
+                    print(
+                        f"Account {member_id} {name!r} login={email!r} role={role} enabled={enabled}"
+                    )
+                return
+            if args.action in ("disable", "enable"):
+                accounts.set_member_enabled(db, args.user_id, args.action == "enable")
+                print(f"{args.action.title()}d account {args.user_id}")
+                return
+            if args.action == "set-email":
+                accounts.update_member_login_email(db, args.user_id, args.email)
+                print(
+                    f"Updated account {args.user_id}. Check access and send a new invitation."
+                )
+                return
+            if args.action == "make-admin":
+                address = normalize_email(args.email)
+                if not address:
+                    raise accounts.AccountError("Enter a valid sign-in email.")
+                member_id = db.scalar(
+                    select(User.id).where(User.login_email == address)
+                )
+                if member_id is None:
+                    raise accounts.AccountError(
+                        "No matching login. Check the directory with lookup."
+                    )
+                user = accounts.set_member_enabled(db, member_id, True)
+                if user.password_hash:
+                    accounts.set_member_role(db, member_id, "admin")
+                    print(f"Granted admin access to account {member_id}.")
+                    return
+                # Bootstrap the first officer. Access still requires proof of mailbox ownership.
+                user.role = "admin"
+                db.flush()
+                user, token = accounts.create_member_reset_token(db, member_id)
+            elif args.action == "invite-new":
+                user, token = accounts.invite_member(db, args.email)
+            else:
+                user, token = accounts.create_member_reset_token(db, args.user_id)
+
+            if not reset_email.mail_available():
+                raise accounts.AccountError("Gmail is unavailable. No changes saved.")
+            assert user.login_email
+            recipient, member_id = user.login_email, user.id
+            purpose = accounts.link_purpose(user)
+        if not reset_email.send_password_link(recipient, token, purpose):
+            raise SystemExit(
+                f"Account saved. Email unconfirmed. Retry with send-link {member_id}."
             )
-            if member_id is None:
-                raise SystemExit("No linked member with that ID")
-            print(f"{args.action.title()}d account {member_id}")
-            return
-        address = args.email.strip().lower()
-        rows = db.execute(
-            select(User.id, User.name, User.firebase_uid, User.enabled)
-            .where(address_match(address))
-            .order_by(User.id)
-        )
-        for row in rows:
-            print(
-                f"Account {row.id}  {row.name!r}  linked={bool(row.firebase_uid)}  enabled={row.enabled}"
-            )
+        print(f"Gmail accepted the password email for account {member_id}.")
+    except accounts.AccountError as exc:
+        raise SystemExit(str(exc)) from None
 
 
 if __name__ == "__main__":

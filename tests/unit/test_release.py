@@ -47,7 +47,16 @@ def test_corrupt_backup_aborts_before_copy(tmp_path):
 
 @pytest.mark.parametrize(
     "failure",
-    ["pull", "missing_mount", "legacy", "credentials", "upgrade", "readiness", "none"],
+    [
+        "pull",
+        "missing_mount",
+        "legacy",
+        "mail",
+        "credentials",
+        "upgrade",
+        "readiness",
+        "none",
+    ],
 )
 def test_release_stops_on_failure(tmp_path, failure):
     release = tmp_path / "release"
@@ -72,7 +81,7 @@ case "$*" in
     inspect*Image*) cat running ;;
     inspect*Health*)
         if [ "$APP_IMAGE:$FAIL" = candidate:readiness ]; then echo unhealthy; else echo healthy; fi ;;
-    *"Account cutover requires maintenance"*) test "$FAIL" != legacy ;;
+    *"Account cutover requires maintenance"*) test "$FAIL" != legacy && test "$FAIL" != mail ;;
     *"Finance().close()"*) test "$FAIL" != credentials ;;
     *"alembic upgrade head") test "$FAIL" != upgrade ;;
     *"up -d "*) echo "$APP_IMAGE" > running ;;
@@ -89,7 +98,19 @@ esac
     assert (result.returncode == 0) == (failure == "none")
     assert calls.startswith("candidate pull candidate\n")
     assert " down" not in calls
-    assert (" stop -t 300 " in calls) == (failure not in {"pull", "missing_mount"})
+    interrupted = failure in {"upgrade", "readiness", "none"}
+    assert (" stop -t 300 " in calls) == interrupted
+    if interrupted:
+        stopped = calls.index(" stop -t 300 ")
+        assert calls.index("Finance().close()") < stopped
+        assert calls.index("LOCAL_AUTH_CUTOVER") < stopped
+        assert calls.index("GMAIL_OAUTH_JSON") < stopped
+        assert calls.index("alembic upgrade head") > stopped
+    else:
+        assert " up -d " not in calls
+        assert "check_database()" not in calls
+    if failure in {"mail", "legacy", "none"}:
+        assert "LOCAL_AUTH_CUTOVER" in calls and "GMAIL_OAUTH_JSON" in calls
     assert calls.count("alembic upgrade head") == int(
         failure in {"upgrade", "readiness", "none"}
     )
@@ -102,7 +123,7 @@ esac
     assert any(line.startswith("candidate ") for line in starts) == (
         failure in {"readiness", "none"}
     )
-    if failure not in {"pull", "missing_mount", "none"}:
+    if interrupted and failure != "none":
         assert "check_database()" in calls
         assert [
             line.split()[-1] for line in starts if line.startswith("previous ")

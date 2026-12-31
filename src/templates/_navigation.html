@@ -16,6 +16,9 @@
             ] %}
             <a href="{{ url }}" {% if key == member_page %}aria-current="page"{% endif %}>{{ label }}</a>
             {% endfor %}
+            {% if is_admin %}
+            <a href="/admin/members" {% if member_page == "admin" %}aria-current="page"{% endif %}>Admin</a>
+            {% endif %}
         </nav>
         {% endif %}
         <div class="site-actions">

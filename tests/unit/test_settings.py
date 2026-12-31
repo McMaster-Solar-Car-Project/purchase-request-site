@@ -8,16 +8,13 @@ from google.auth.credentials import AnonymousCredentials
 from pydantic import ValidationError
 
 from src.core.settings import Settings
-from src.services import accounts, finance
+from src.services import finance
 
 
 def _settings(environment: str = "testing", **overrides: object) -> Settings:
     values: dict[str, object] = {
         "ENVIRONMENT": environment,
         "PUBLIC_ORIGIN": "https://claims.example.org",
-        "FIREBASE_PROJECT_ID": "club-purchase",
-        "FIREBASE_API_KEY": "synthetic",
-        "FIREBASE_BROWSER_EMULATOR": "",
         "DATABASE_URL": "postgresql://user:password@database.example/app",
         "GOOGLE_SHEET_ID": "sheet-id",
         "GOOGLE_DRIVE_FOLDER_ID": "production-folder-id",
@@ -154,48 +151,26 @@ def test_invalid_public_origin_rejected(origin):
         _settings(PUBLIC_ORIGIN=origin)
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"FIREBASE_PROJECT_ID": "demo-purchase"},
-        {"FIREBASE_API_KEY": ""},
-        {"FIREBASE_BROWSER_EMULATOR": "http://localhost:9099"},
-        {"GOOGLE_SETTINGS__PROJECT_ID": "other-project"},
-    ],
-)
-def test_production_requires_firebase(monkeypatch, overrides):
-    monkeypatch.delenv("FIREBASE_AUTH_EMULATOR_HOST", raising=False)
+def test_gmail_grant_rejects_test_mode_and_hides_bad_credentials():
+    assert _settings(GMAIL_OAUTH_JSON="").gmail_grant is None
+    with pytest.raises(ValueError, match="production only"):
+        _ = _settings(GMAIL_OAUTH_JSON="{}").gmail_grant
     settings = _settings(
-        "production", SESSION_SECRET="stable-production-secret-123456789", **overrides
+        "production",
+        SESSION_SECRET="stable-production-secret-123456789",
+        GMAIL_OAUTH_JSON="private-test-value",
     )
-    with pytest.raises(ValueError, match="FIREBASE"):
-        settings.require_firebase()
-
-
-def test_production_refuses_unsigned_emulator_tokens(monkeypatch):
-    settings = _settings(
-        "production", SESSION_SECRET="stable-production-secret-123456789"
-    )
-    monkeypatch.setenv("FIREBASE_AUTH_EMULATOR_HOST", "firebase:9099")
-    with pytest.raises(ValueError, match="emulators"):
-        settings.require_firebase()
-    monkeypatch.delenv("FIREBASE_AUTH_EMULATOR_HOST")
-    settings.require_firebase()
+    assert "private-test-value" not in repr(settings)
+    with pytest.raises(ValueError, match="^Check GMAIL_OAUTH_JSON$"):
+        _ = settings.gmail_grant
 
 
 def test_shared_drive_uses_the_same_service_account_as_sheets(monkeypatch):
-    monkeypatch.delenv("FIREBASE_AUTH_EMULATOR_HOST", raising=False)
     settings = _settings(
         "production",
         SESSION_SECRET="stable-production-secret-123456789",
     )
-    monkeypatch.setattr(accounts, "get_settings", lambda: settings)
     monkeypatch.setattr(finance, "get_settings", lambda: settings)
-    certificate = Mock()
-    monkeypatch.setattr(accounts.credentials, "Certificate", certificate)
-    monkeypatch.setattr(accounts.firebase_admin, "initialize_app", Mock())
-    accounts.firebase_app.__wrapped__()
-    certificate.assert_called_once_with(settings.google_service_account_info)
 
     credentials = Mock(side_effect=lambda *_args, **_kwargs: AnonymousCredentials())
     monkeypatch.setattr(finance.Credentials, "from_service_account_info", credentials)
@@ -242,10 +217,9 @@ def test_http_origin_only_allowed_on_test_loopback():
         _settings("production", PUBLIC_ORIGIN="http://localhost:8080")
 
 
-def test_firebase_emulator_requires_local_database(monkeypatch):
-    monkeypatch.setenv("FIREBASE_AUTH_EMULATOR_HOST", "firebase:9099")
+def test_test_mode_refuses_remote_app_database():
     with pytest.raises(ValueError, match="local database"):
-        _settings(
-            FIREBASE_PROJECT_ID="demo-purchase",
-            FIREBASE_BROWSER_EMULATOR="http://127.0.0.1:9099",
-        ).require_firebase()
+        _settings().require_test_database()
+    _settings(
+        DATABASE_URL="postgresql://postgres@postgres/postgres"
+    ).require_test_database()

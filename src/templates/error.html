@@ -1,12 +1,18 @@
 {% extends "base.html" %}
 
-{% block title %}{{ "Sign-in unavailable" if unavailable else "Form expired" if form_expired else "Server error" }} | Purchase requests{% endblock %}
+{% block title %}{{ "Admin access required" if admin_required else "Too many requests" if rate_limited else "Sign-in unavailable" if unavailable else "Form expired" if form_expired else "Server error" }} | Purchase requests{% endblock %}
 {% block body_class %}app-page status-page{% endblock %}
 
 {% block body %}
 <main class="app-shell status-shell">
     <section class="app-card status-card">
-        {% if unavailable %}
+        {% if admin_required %}
+        <h1>Admin access required</h1>
+        <p class="subtitle">Only club officers with admin access can open this page.</p>
+        {% elif rate_limited %}
+        <h1>Too many requests</h1>
+        <p class="subtitle">Please wait a moment and try again.</p>
+        {% elif unavailable %}
         <h1>Sign-in service unavailable</h1>
         <p class="subtitle">We couldn’t verify your session. Please try again in a moment.</p>
         {% elif form_expired %}
@@ -16,7 +22,9 @@
         <h1>Something went wrong</h1>
         <p class="subtitle">If you just submitted a claim, check Claim history before trying again.</p>
         {% endif %}
-        {% if unavailable or form_expired %}
+        {% if admin_required %}
+        <a href="/home" class="button button--primary">Back to home</a>
+        {% elif rate_limited or unavailable or form_expired %}
         <a href="/login" class="button button--primary">Back to sign in</a>
         {% else %}
         <a href="/submissions" class="button button--primary">Claim history</a>

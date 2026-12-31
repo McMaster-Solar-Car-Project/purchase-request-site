@@ -1,10 +1,10 @@
 """Run Chrome against only the disposable PostgreSQL Compose application."""
 
 import os
+import re
 import secrets
 import shutil
 import subprocess
-import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -12,42 +12,32 @@ from uuid import uuid4
 import pytest
 from openpyxl import load_workbook
 
-from tests.conftest import TINY_PNG_BYTES
-
 playwright = pytest.importorskip("playwright.sync_api")
 SEED = """
 import os
 from base64 import b64decode
-from src.db.schema import SessionLocal,User
-from src.services.accounts import firebase
+from src.db.schema import SessionLocal, User
+from sqlalchemy import text
+from src.services.accounts import hash_password
+
 assert os.environ['DATABASE_URL']=='postgresql://postgres@postgres/postgres'
-api=firebase()
-assert api.emulated and os.environ["FIREBASE_PROJECT_ID"] == "demo-purchase"
-api.create_user(uid="disabled",email="user6@example.org",password="LocalOnly123!",disabled=True)
-# Ordinary Console-style account with a generated UID and no custom claims.
-api.create_user(email="user7@example.org",password="LocalOnly123!",email_verified=False)
-for i in range(6):
-    uid=f'purchase:{i}' if i in range(1,5) else f'other_{i}'
-    if i==0:
-        uid="invite:unfinished"
-    api.create_user(uid=uid,email=f'user{i}@example.org',password='LocalOnly123!',email_verified=True)
-    if i:
-        api.set_custom_user_claims(uid, {'purchase_member':i if i!=5 else 'new'})
-# An imported member who hasn't set a password or linked their original profile yet.
-api.create_user(uid="purchase:77", email="user77@example.org", email_verified=False)
-api.set_custom_user_claims("purchase:77", {"purchase_member": 77})
+encoded = hash_password('LocalOnly123!')
 with SessionLocal.begin() as db:
-    db.add(User(id=77,name="Original", email="finance@example.org",personal_email="etransfer@example.org",address="123 Test Street",team="Test",enabled=False))
-    for i in range(1,5):
-        email=f'user{i}@example.org'
-        db.add(User(name=f'Member {i}',email=email,personal_email='payments@example.org',login_email=email,team='Firmware',address='123 Test Street',enabled=False,
+    db.add(User(id=6, name="Disabled", email="user6@example.org", personal_email="payments@example.org", login_email="user6@example.org", password_hash=encoded, team="Firmware", address="123 Test Street", enabled=False))
+    db.add(User(id=5, name="", email="", personal_email="", login_email="user5@example.org", password_hash=encoded, team="", address="", enabled=True, role="admin"))
+    db.add(User(id=77, name="Original", email="finance@example.org", personal_email="etransfer@example.org", login_email="user77@example.org", password_hash=None, address="123 Test Street", team="Test", enabled=True))
+    for i in range(1, 5):
+        email = f'user{i}@example.org'
+        db.add(User(id=i, name=f'Member {i}', email=email, personal_email='payments@example.org', login_email=email, password_hash=encoded, team='Firmware', address='123 Test Street', enabled=True,
             signature_data=b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yY6kAAAAASUVORK5CYII='),
             void_cheque=b'%PDF-private'))
+    db.flush()
+    db.execute(text("ALTER SEQUENCE users_id_seq RESTART WITH 78"))
 """
 
 
 @pytest.fixture(scope="module")
-def app_origin():
+def sandbox():
     project = "claims-" + uuid4().hex[:12]
     image = project + ":test"
     with TemporaryDirectory() as lab:
@@ -60,16 +50,29 @@ def app_origin():
             "alembic.ini",
             "docker-compose.yml",
             "tests/ops/postgres.yml",
-            "tests/ops/firebase.yml",
         ):
             shutil.copy(name, root)
-        (root / "tests/ops").mkdir(parents=True)
-        shutil.copy("tests/ops/Dockerfile.auth", root / "tests/ops")
         for name in ("src", "migrations"):
             shutil.copytree(
                 name, root / name, ignore=shutil.ignore_patterns("__pycache__", "logs")
             )
         shutil.copy(".env.example", root / ".env")
+        # Replace only the Gmail transport in this temporary build. Mail stays
+        # inside the disposable app container, never on an HTTP test endpoint.
+        with (root / "src/services/reset_email.py").open("a") as service:
+            service.write("""
+from pathlib import Path
+assert get_settings().is_testing and get_settings().database_url == "postgresql://postgres@postgres/postgres"
+def mail_available():
+    return True
+def gmail_sender():
+    from contextlib import nullcontext
+    return nullcontext(capture)
+def capture(address, subject, body):
+    assert address.endswith("@example.org") and "/" not in address
+    if "/set-password?" in body:
+        Path("/tmp", address).write_text(body)
+""")
         env = {
             k: v
             for k, v in os.environ.items()
@@ -85,7 +88,6 @@ def app_origin():
         }
         env.update(
             APP_IMAGE=image,
-            FIREBASE_LOCAL_PORT="0",
             APP_BIND="127.0.0.1:0",
             DATABASE_URL="postgresql://postgres@postgres/postgres",
             ENVIRONMENT="testing",
@@ -104,8 +106,6 @@ def app_origin():
                     "docker-compose.yml",
                     "-f",
                     "postgres.yml",
-                    "-f",
-                    "firebase.yml",
                     *args,
                 ],
                 env=env,
@@ -117,10 +117,7 @@ def app_origin():
             ).stdout
 
         try:
-            compose("up", "--wait", "-d", "postgres", "firebase")
-            env["FIREBASE_BROWSER_EMULATOR"] = (
-                "http://" + compose("port", "firebase", "9099").strip()
-            )
+            compose("up", "--wait", "-d", "postgres")
             compose("build", "app")
             compose(
                 "run", "--rm", "--no-deps", "-T", "app", "alembic", "upgrade", "head"
@@ -137,10 +134,31 @@ def app_origin():
                 "app",
             )
             compose("exec", "-T", "app", "python", "-", stdin=SEED)
-            yield "http://" + compose("port", "app", "8000").strip()
+
+            def read_mail(address):
+                body = compose(
+                    "exec",
+                    "-T",
+                    "app",
+                    "sh",
+                    "-c",
+                    'for i in $(seq 1 100); do if test -s "$1"; then cat "$1"; exit; fi; sleep 0.1; done; exit 1',
+                    "mail",
+                    "/tmp/" + address,
+                )
+                return re.findall(
+                    r"https://localhost(/set-password[?]token=[\w-]+)", body
+                )[0]
+
+            yield "http://" + compose("port", "app", "8000").strip(), read_mail
         finally:
             compose("down", "--volumes", "--rmi", "local")
             subprocess.run(["docker", "image", "rm", image], env=env, check=False)
+
+
+@pytest.fixture(scope="module")
+def app_origin(sandbox):
+    return sandbox[0]
 
 
 @pytest.fixture(scope="module")
@@ -195,22 +213,7 @@ def device(browser, origin, number, mobile=False):
 def test_sign_in_feedback_and_retry(browser, app_origin, mobile, number):
     page = new_page(browser, app_origin, mobile)
     try:
-        # Pause only the emulator request so the pending state is observable.
-        pending = []
-        endpoint = "**/accounts:signInWithPassword?*"
-        page.route(endpoint, lambda route: pending.append(route), times=1)
-        with page.expect_request(endpoint):
-            sign_in(page, app_origin, number, "wrong-password")
-        button = page.get_by_role("button", name="Signing in…")
-        button.wait_for()
-        assert button.is_disabled()
-        assert button.evaluate("""el => {
-            const text = document.createRange();
-            text.selectNodeContents(el);
-            const rect = text.getBoundingClientRect();
-            return Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1;
-        }""")
-        pending[0].continue_()
+        sign_in(page, app_origin, number, "wrong-password")
         alert = page.get_by_role("alert")
         alert.wait_for()
         assert alert.inner_text() == "Incorrect email or password."
@@ -220,204 +223,117 @@ def test_sign_in_feedback_and_retry(browser, app_origin, mobile, number):
         password = page.get_by_label("Password", exact=True)
         assert email.input_value() == f"user{number}@example.org"
         assert password.input_value() == ""
-        assert password.evaluate("el => el === document.activeElement")
         email.fill("user1@example.org")
         password.fill("LocalOnly123!")
-        assert alert.is_hidden()
         password.press("Enter")
         page.wait_for_url("**/home")
     finally:
         page.context.close()
 
 
-def test_firebase_approval_and_settings(browser, app_origin):
+def test_local_auth_settings_and_admin_invite(browser, app_origin, sandbox):
     page = new_page(browser, app_origin, True)
     try:
         sign_in(page, app_origin, 6)
-        page.get_by_text("Sign-in is disabled. Contact the club for help.").wait_for()
-        sign_in(page, app_origin, 0)
-        page.get_by_text("This account needs club approval", exact=False).wait_for()
+        page.get_by_text("Incorrect email or password.").wait_for()
         assert page.request.get(app_origin + "/api/drafts/current").status == 401
+
         sign_in(page, app_origin, 5)
         page.wait_for_url("**/home")
         page.get_by_text("Your profile is incomplete", exact=False).wait_for()
-        page.get_by_role("link", name="Complete profile").click()
-        assert page.locator("#signature").evaluate("el => el.required")
-        assert page.locator("#void_cheque").evaluate("el => el.required")
-        page.get_by_role("link", name="Home").click()
+        page.get_by_role("link", name="Admin dashboard").click()
+        page.wait_for_url("**/admin/members")
+        addresses = ["invited@example.org"] + [
+            f"invite{i}@example.org" for i in range(49)
+        ]
+        page.locator("#invite-emails").fill("\n".join(addresses))
+        page.get_by_role("button", name="Send invitations").click()
+        page.get_by_text("Queued 50 invitation emails.").wait_for()
+        assert page.locator(".admin-member-row").count() == 57
+        assert "/set-password?token=" not in page.content()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        sandbox[1](addresses[-1])
+        invite_link = sandbox[1](addresses[0])
+        page.reload()
+        assert page.get_by_text("Gmail accepted the email on").count() == 50
+
         page.get_by_role("link", name="Account settings").click()
         assert page.get_by_label("Sign-in email").input_value() == "user5@example.org"
         page.get_by_label("Current password").fill("wrong-password")
         page.get_by_label("New password").fill("NewLocalOnly123!")
         page.get_by_role("button", name="Change password").click()
         page.get_by_text("Incorrect current password.").wait_for()
-        page.get_by_role("link", name="Back to home").click()
         page.get_by_role("button", name="Sign out").click()
         page.wait_for_url("**/login")
         assert page.request.get(app_origin + "/api/drafts/current").status == 401
-    finally:
-        page.context.close()
 
-
-def check_reset_confirmation(page, address, back):
-    heading = page.get_by_role("heading", name="Check your email")
-    heading.wait_for()
-    assert heading.evaluate("el => el === document.activeElement")
-    assert page.locator("#authentication").is_hidden()
-    assert page.get_by_text(address, exact=True).is_visible()
-    assert page.get_by_text("a few minutes to arrive", exact=False).is_visible()
-    link = page.get_by_role("link", name="McMaster quarantine")
-    assert link.get_attribute("href") == "https://security.microsoft.com/quarantine"
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.get_by_role("button", name=back).click()
-    assert heading.is_hidden()
-    assert page.get_by_label("Sign-in email").input_value() == address
-
-
-def test_club_reset_sends_only_email_and_csrf(browser, app_origin):
-    from urllib.parse import parse_qs
-
-    page = new_page(browser, app_origin)
-    try:
-        page.goto(f"{app_origin}/login")
-        page.locator("#reset").evaluate("el => el.setAttribute('data-club-email', '')")
-        requests = []
-
-        def record(route):
-            requests.append(parse_qs(route.request.post_data))
-            route.fulfill(status=429 if len(requests) == 1 else 202)
-
-        page.route("**/password-reset", record)
-        address = "member@example.org"
-        page.get_by_label("Sign-in email").fill(address)
-        page.get_by_label("Password", exact=True).fill("never posted")
-        reset = page.get_by_role("button", name="Set or reset password")
-        reset.click()
-        page.get_by_text("Too many requests.", exact=False).wait_for()
-        reset.click()
-        check_reset_confirmation(page, address, "Back to sign in")
-        token = page.locator('[name="csrf_token"]').input_value()
-        assert requests == [{"email": [address], "csrf_token": [token]}] * 2
-    finally:
-        page.context.close()
-
-
-def test_reset_error_and_unregistered_email(browser, app_origin):
-    page = new_page(browser, app_origin, True)
-    try:
-        page.goto(f"{app_origin}/login")
-        address = "unknown@example.org"
-        page.get_by_label("Sign-in email").fill(address)
-        page.get_by_label("Password", exact=True).fill("discard this")
-        reset = page.get_by_role("button", name="Set or reset password")
-        page.route("**/accounts:sendOobCode?*", lambda route: route.abort(), times=1)
-        reset.click()
-        page.get_by_text("Connection lost. Please try again.").wait_for()
-        assert reset.is_enabled()
-        reset.press("Enter")
-        check_reset_confirmation(page, address, "Back to sign in")
-        assert page.get_by_label("Password", exact=True).input_value() == ""
-        assert page.locator("#auth-status").is_hidden()
-    finally:
-        page.context.close()
-
-
-def reset_in_emulator(page, app_origin, address):
-    page.goto(f"{app_origin}/login")
-    endpoint = page.locator(".auth-card").get_attribute("data-emulator")
-    assert endpoint.startswith("http://127.0.0.1:")
-    index = endpoint + "/emulator/v1/projects/demo-purchase/oobCodes"
-    page.get_by_label("Sign-in email").fill(address)
-    page.get_by_role("button", name="Set or reset password").click()
-    check_reset_confirmation(page, address, "Back to sign in")
-    codes = page.request.get(index).json()["oobCodes"]
-    code = next(c for c in reversed(codes) if c["email"] == address)
-    assert code["requestType"] == "PASSWORD_RESET"
-    # Only the local emulator's outbox is readable. No reset link leaves this test.
-    url = (
-        endpoint
-        + "/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=local-only"
-    )
-    secret = secrets.token_urlsafe(18)
-    body = {"oobCode": code["oobCode"], "newPassword": secret}
-    assert page.request.post(url, data=body).status == 200
-    assert page.request.post(url, data=body).status == 400
-    return secret
-
-
-def test_console_member_setup_and_return(browser, app_origin):
-    page = new_page(browser, app_origin, True)
-    try:
-        sign_in(page, app_origin, 7)
-        page.get_by_text("Verify your email", exact=False).wait_for()
-        assert page.request.get(app_origin + "/api/drafts/current").status == 401
-        password = reset_in_emulator(page, app_origin, "user7@example.org")
-        sign_in(page, app_origin, 7, password)
+        # Activate the invited member via the one-time link.
+        page.goto(app_origin + invite_link)
+        new_pw = secrets.token_urlsafe(14)
+        page.get_by_label("New password").fill(new_pw)
+        page.get_by_label("Confirm password").fill(new_pw)
+        page.get_by_role("button", name="Save password and sign in").click()
         page.wait_for_url("**/home")
-        page.get_by_role("link", name="Complete profile").click()
-        assert page.locator("#name").input_value() == ""
-        page.locator("#name").fill("Console member")
-        page.get_by_label("McMaster Email").fill("finance@example.org")
-        page.locator("#personal_email").fill("payments@example.org")
-        page.locator("#address").fill("123 Test Street")
-        page.locator("#team").select_option("Firmware")
-        page.locator("#signature").set_input_files(
-            {"name": "signature.png", "mimeType": "image/png", "buffer": TINY_PNG_BYTES}
-        )
-        page.locator("#void_cheque").set_input_files(
-            {"name": "test.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-test"}
-        )
-        page.get_by_role("button", name="Save profile").click()
-        page.wait_for_url("**/home?updated=true")
-        owner = page.request.get(app_origin + "/api/drafts/current").json()["owner"]
-        assert owner not in (1, 2, 3, 4, 77)
-        page.get_by_role("button", name="Sign out").click()
-        page.wait_for_url("**/login")
-        sign_in(page, app_origin, 7, password)
-        page.wait_for_url("**/home")
-        assert page.get_by_text("Console member", exact=True).is_visible()
-        assert page.get_by_text("Signed in as user7@example.org").is_visible()
-        assert (
-            page.request.get(app_origin + "/api/drafts/current").json()["owner"]
-            == owner
-        )
+        assert page.get_by_text("Signed in as invited@example.org").is_visible()
     finally:
         page.context.close()
 
 
-def test_first_password_reset_and_revocation(browser, app_origin):
+def test_first_password_setup_and_change_revocation(browser, app_origin, sandbox):
     page = new_page(browser, app_origin, True)
-    second = new_page(browser, app_origin)
-
     try:
-        secret = reset_in_emulator(second, app_origin, "user77@example.org")
-        sign_in(page, app_origin, 77, secret)
+        page.goto(app_origin + "/forgot-password")
+        page.get_by_label("Sign-in email").fill("user77@example.org")
+        page.get_by_role("button", name="Email password link").click()
+        page.get_by_text("Check your email").wait_for()
+        page.goto(app_origin + sandbox[1]("user77@example.org"))
+        secret = secrets.token_urlsafe(16)
+        page.get_by_label("New password").fill(secret)
+        page.get_by_label("Confirm password").fill(secret)
+        page.get_by_role("button", name="Save password and sign in").click()
         page.wait_for_url("**/home")
         assert (
             page.request.get(app_origin + "/api/drafts/current").json()["owner"] == 77
         )
         page.get_by_role("link", name="Account settings").click()
-        assert page.get_by_label("Sign-in email").input_value() == "user77@example.org"
-        page.get_by_role("button", name="Email a reset link").click()
-        check_reset_confirmation(page, "user77@example.org", "Back to account settings")
-        changed = secrets.token_urlsafe(18)
+        changed = secrets.token_urlsafe(16)
         page.get_by_label("Current password").fill(secret)
         page.get_by_label("New password").fill(changed)
         page.get_by_role("button", name="Change password").click()
-        page.wait_for_url("**/login")
+        page.wait_for_url("**/login?notice=password_updated")
         sign_in(page, app_origin, 77, changed)
         page.wait_for_url("**/home")
-        # Firebase's token revocation timestamps have one-second resolution.
-        time.sleep(1.05)
-        replacement = reset_in_emulator(second, app_origin, "user77@example.org")
-        assert page.request.get(app_origin + "/api/drafts/current").status == 401
-        sign_in(second, app_origin, 77, replacement)
-        second.wait_for_url("**/home")
         assert (
-            second.request.get(app_origin + "/api/drafts/current").json()["owner"] == 77
+            page.request.get(app_origin + "/api/drafts/current").json()["owner"] == 77
         )
     finally:
         page.context.close()
+
+
+def test_reset_on_second_device(browser, app_origin, sandbox):
+    first = new_page(browser, app_origin)
+    second = new_page(browser, app_origin, True)
+    try:
+        sign_in(first, app_origin, 5)
+        first.wait_for_url("**/home")
+        second.goto(app_origin + "/forgot-password")
+        second.get_by_label("Sign-in email").fill("user5@example.org")
+        second.get_by_role("button", name="Email password link").click()
+        second.get_by_text("Check your email").wait_for()
+        url = app_origin + sandbox[1]("user5@example.org")
+        assert second.request.get(url).status == 200
+        second.goto(url)
+        password = secrets.token_urlsafe(18)
+        second.get_by_label("New password").fill(password)
+        second.get_by_label("Confirm password").fill(password)
+        second.get_by_role("button", name="Save new password").click()
+        second.wait_for_url("**/login?notice=password_updated")
+        assert first.request.get(app_origin + "/api/drafts/current").status == 401
+        assert second.request.get(url).status == 400
+        sign_in(second, app_origin, 5, password)
+        second.wait_for_url("**/home")
+    finally:
+        first.context.close()
         second.context.close()
 
 
