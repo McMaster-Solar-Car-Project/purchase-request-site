@@ -13,7 +13,6 @@ _activity_enabled = False
 def configure_logging() -> None:
     """Configure standard logging once, writing container-friendly logs to stdout."""
     # Keep authentication request URLs out of logs.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("urllib3").setLevel(logging.ERROR)
     logging.basicConfig(
         level=logging.INFO,

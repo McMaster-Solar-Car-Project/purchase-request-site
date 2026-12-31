@@ -15,8 +15,8 @@ from src.services.google_http import (
     DRIVE,
     SHEETS,
     UPLOAD,
+    GoogleSession,
     drive_email,
-    google_session,
     request,
 )
 
@@ -97,8 +97,8 @@ class Finance:
                 settings.google_service_account_info,
                 scopes=["https://www.googleapis.com/auth/spreadsheets"],
             )
-            self.drive_http = google_session(drive)
-            self.sheets_http = google_session(sheets)
+            self.drive_http = GoogleSession(drive)
+            self.sheets_http = GoogleSession(sheets)
         else:
             self.drive_http = self.sheets_http = http
 

@@ -15,14 +15,14 @@ def _rename_fields(
     db = op.get_bind()
     drafts = sa.Table("claim_drafts", sa.MetaData(), autoload_with=db)
     active = sa.select(drafts).where(drafts.c.state == "active").with_for_update()
-    for draft in db.execute(active.execution_options(yield_per=1)):
+    for draft in db.execute(active).all():
         for receipt in draft.invoices:
             if old_items in receipt:
                 receipt[new_items] = receipt.pop(old_items)
         for attachment in draft.attachments:
             if old_parent in attachment:
                 attachment[new_parent] = attachment.pop(old_parent)
-        # Reject writes from open tabs until they reload the migrated draft.
+        # The renamed fields invalidate the previous review and retry digest.
         db.execute(
             drafts.update()
             .where(drafts.c.user_id == draft.user_id, drafts.c.id == draft.id)

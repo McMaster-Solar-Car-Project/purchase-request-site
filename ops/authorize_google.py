@@ -9,7 +9,7 @@ from pathlib import Path
 from google_auth_oauthlib.flow import InstalledAppFlow
 
 from src.models.google_auth import DriveGrant, GmailGrant, GoogleGrant
-from src.services.google_http import drive_email, google_session, request
+from src.services.google_http import GoogleSession, drive_email, request
 
 
 def authorize(
@@ -70,7 +70,7 @@ def authorize(
         refresh_token=consent.refresh_token,
     )
     # Exercise a real refresh before saving. A login hint alone cannot pin the user.
-    with google_session(grant.credentials()) as http:
+    with GoogleSession(grant.credentials()) as http:
         if service == "gmail":
             info = request(
                 http, "GET", "https://www.googleapis.com/oauth2/v2/userinfo"

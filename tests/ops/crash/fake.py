@@ -14,7 +14,7 @@ from google.auth.credentials import AnonymousCredentials
 from requests.adapters import HTTPAdapter
 
 from src.services.finance import Finance
-from src.services.google_http import google_session
+from src.services.google_http import GoogleSession
 
 FAKE = "http://fake:8181"
 state: dict = {
@@ -143,7 +143,7 @@ class LocalAdapter(HTTPAdapter):
 
 
 def local_finance():
-    http = google_session(AnonymousCredentials())
+    http = GoogleSession(AnonymousCredentials())
     http.mount("https://", LocalAdapter())
     return Finance(http)
 

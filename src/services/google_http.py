@@ -1,19 +1,32 @@
 """Authenticated Google REST calls shared by Finance, Gmail and local consent."""
 
 from google.auth.credentials import Credentials
-from google.auth.transport.requests import AuthorizedSession
-from requests import HTTPError, Response
+from google.auth.transport.requests import AuthorizedSession, Request
+from requests import HTTPError, Response, Session
 
 DRIVE = "https://www.googleapis.com/drive/v3"
 SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 
 
-def google_session(credentials: Credentials) -> AuthorizedSession:
-    # Refresh expired tokens before sending. Never replay a write on a 401.
-    session = AuthorizedSession(credentials, max_refresh_attempts=0)
-    session.trust_env = False
-    return session
+class GoogleSession(AuthorizedSession):
+    def __init__(self, credentials: Credentials) -> None:
+        # Token refreshes use a separate session with its own proxy and .netrc settings.
+        self._refresh_session = Session()
+        self._refresh_session.trust_env = False
+        # Refresh expired tokens before sending. Never replay a write on a 401.
+        super().__init__(
+            credentials,
+            auth_request=Request(self._refresh_session),
+            max_refresh_attempts=0,
+        )
+        self.trust_env = False
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            self._refresh_session.close()
 
 
 def request(session: AuthorizedSession, method: str, url: str, **kwargs) -> Response:

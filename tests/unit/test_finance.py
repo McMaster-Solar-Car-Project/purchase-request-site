@@ -16,7 +16,7 @@ from src.services.finance import (
     ReviewError,
     SheetRow,
 )
-from src.services.google_http import google_session
+from src.services.google_http import GoogleSession
 from tests.google_http import mock_send, reply
 
 ROW = SheetRow(
@@ -26,7 +26,7 @@ ROW = SheetRow(
 
 @pytest.fixture
 def remote(monkeypatch):
-    with google_session(AnonymousCredentials()) as http:
+    with GoogleSession(AnonymousCredentials()) as http:
         yield Finance(http), mock_send(monkeypatch)
 
 

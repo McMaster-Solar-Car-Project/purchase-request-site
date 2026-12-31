@@ -3,16 +3,18 @@
 import json
 from contextlib import closing
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.auth.exceptions import RefreshError
+from requests import Session
 
 from ops import authorize_google
 from src.models.google_auth import DRIVE_FILE_SCOPE, DriveGrant
 from src.services import finance
+from src.services.google_http import GoogleSession, drive_email
 from tests.google_http import mock_send, reply
 
 EMAIL = "club@example.org"
@@ -90,6 +92,30 @@ REFRESH = {
 }
 ACCOUNT = {"user": {"emailAddress": EMAIL}}
 TARGET = finance.DriveEntry("root", "March")
+
+
+def test_refresh_and_drive_ignore_environment_and_close_sessions(monkeypatch, tmp_path):
+    netrc = tmp_path / "netrc"
+    netrc.write_text("default login unintended password synthetic\n")
+    monkeypatch.setenv("NETRC", str(netrc))
+    monkeypatch.setenv("https_proxy", "http://proxy.invalid:1234")
+    monkeypatch.setenv("no_proxy", "")
+    monkeypatch.setenv("NO_PROXY", "")
+    send = mock_send(monkeypatch)
+    send.side_effect = [reply(REFRESH), reply(ACCOUNT)]
+
+    with patch.object(
+        Session, "close", autospec=True, side_effect=Session.close
+    ) as close:
+        with GoogleSession(GRANT.credentials()) as http:
+            assert drive_email(http) == EMAIL
+        closed = {call.args[0] for call in close.call_args_list}
+        assert http in closed and len(closed) == 2
+
+    refresh, api = send.call_args_list
+    assert not refresh.kwargs["proxies"] and not api.kwargs["proxies"]
+    assert "Authorization" not in refresh.args[0].headers
+    assert api.args[0].headers["Authorization"] == "Bearer synthetic-access"
 
 
 def test_autonomous_oauth_refresh_and_upload(worker):
