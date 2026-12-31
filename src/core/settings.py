@@ -111,7 +111,6 @@ class Settings(BaseSettings):
     )
 
     def require_test_database(self) -> None:
-        # Testing enables the multipart harness without a saved review.
         if self.is_testing and urlsplit(self.database_url).hostname not in {
             None,
             "postgres",

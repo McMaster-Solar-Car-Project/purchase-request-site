@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from src.core.logging_utils import PURCHASE_REQUEST_SUBMITTED, log_user_activity
-from src.core.settings import MAX_FORMS, get_settings
+from src.core.settings import MAX_FORMS
 from src.db.models import ClaimDraft, User
 from src.db.schema import get_db
 from src.models.drafts import (
@@ -23,14 +23,15 @@ from src.models.drafts import (
     Purchase,
     Review,
     snapshot,
+    validated_claim,
 )
+from src.models.submissions import SubmissionError
 from src.models.user_service import is_user_profile_complete
 from src.routers.utils import Principal, current_member
 from src.services import drafts
-from src.services.draft_files import submission_data, verified_file
-from src.services.invoice_forms import SubmissionError, parse_invoices
-from src.services.submission_tracking import accepted_batch
+from src.services.draft_files import verified_file
 from src.services.submission_workflow import (
+    DraftNotFoundError,
     SubmissionConflictError,
     accept_submission,
     review_stamp,
@@ -221,18 +222,16 @@ def review(db: Database, draft: Editable):
     user = db.get_one(User, draft.user_id)
     if not is_user_profile_complete(user):
         raise HTTPException(422, "Complete your profile before submitting.")
-    result = snapshot(draft)
-    if not result["ready"]:
-        raise HTTPException(
-            422, "Complete each receipt and reach the minimum before reviewing."
-        )
     try:
-        with submission_data(draft) as data:
-            parse_invoices(data, get_settings().minimum_total_cad_amount)
+        result, _ = validated_claim(draft)
+        for doc in draft.attachments:
+            verified_file(draft, doc)
         draft.review_hash = review_stamp(user, draft)
-    except (SubmissionError, ValidationError) as exc:
+    except SubmissionError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ValidationError as exc:
         raise HTTPException(
-            422, "Verify the purchases, files and profile before submitting."
+            422, "Check the purchases and profile before reviewing."
         ) from exc
     result.update(
         token=draft.review_hash,
@@ -255,23 +254,13 @@ def review(db: Database, draft: Editable):
 def submit(
     draft_id: UUID, body: Review, db: Database, member: Member, version: Version
 ):
-    key = str(draft_id)
-    draft = db.get(ClaimDraft, (member.id, key))
-    if not draft:
-        raise HTTPException(404, "Draft not found.")
-    if draft.revision != version or body.token != draft.review_hash:
-        raise HTTPException(409, "The draft changed. Review it again.")
-    existing = accepted_batch(db, member.id, key)
-    if existing and draft.state == "submitted":
-        return {"reference": existing.reference, "status": existing.status}
-    if draft.state != "active":
-        raise HTTPException(409, drafts.CONFLICT)
-    db.close()
+    db.close()  # Release the authentication read before preparing workbooks.
     try:
-        with submission_data(draft) as data:
-            receipt = accept_submission(
-                member.id, draft_id, data, review_token=body.token
-            )
+        receipt = accept_submission(
+            member.id, draft_id, version, review_token=body.token
+        )
+    except DraftNotFoundError as exc:
+        raise HTTPException(404, "Draft not found.") from exc
     except SubmissionConflictError as exc:
         raise HTTPException(
             409, "Your profile or draft changed. Review it again."

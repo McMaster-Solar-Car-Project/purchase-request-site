@@ -93,14 +93,13 @@ def test_disabled_or_uninitialized_account_cannot_sign_in(site):
         "/password-reset",
         "/set-password",
         "/edit-profile",
-        "/submit-all-requests",
         "/admin/members/invite",
     ],
 )
 def test_every_write_requires_csrf(signed_in_client, path):
     files = (
         {"receipt": ("receipt.pdf", b"%PDF-fixture", "application/pdf")}
-        if path in {"/edit-profile", "/submit-all-requests"}
+        if path == "/edit-profile"
         else None
     )
     for data in ({}, {"csrf_token": "wrong"}):

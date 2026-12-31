@@ -1,11 +1,14 @@
-"""Exercise the actual multipart endpoint in an isolated Compose project."""
+"""Exercise the member draft and submission endpoints in an isolated Compose project."""
 
+import hashlib
+import json
 import os
 import sys
 import time
 from base64 import b64decode
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from uuid import uuid4
 
 import requests
 from openpyxl import load_workbook
@@ -48,7 +51,61 @@ def wait_for(condition):
     raise AssertionError("Timed out awaiting delivery state")
 
 
-def post():
+def prepare(http):
+    def purchase(vendor):
+        return {
+            "id": str(uuid4()),
+            "vendor_name": vendor,
+            "purchase_date": "2024-03-10",
+            "items": [
+                {
+                    "id": str(uuid4()),
+                    "name": "Cable",
+                    "usage": "Power",
+                    "price": "100.00500001",
+                    "quantity": "1",
+                }
+            ],
+        }
+
+    local, unused, foreign = purchase("Local"), purchase(""), purchase("Foreign")
+    foreign.update(
+        currency="USD", total_cad_amount="145.245", us_additional_fees="2.01234567"
+    )
+    base = ORIGIN + "/api/drafts"
+    key = base + "/" + DRAFT_ID
+    result = http.post(
+        base, json={"id": DRAFT_ID, "invoices": [local, unused, foreign]}, timeout=5
+    )
+    result.raise_for_status()
+    http.headers["If-Match"] = str(result.json()["revision"])
+    # Remove slot 2. The remaining receipts must be numbered 1 and 2 everywhere.
+    result = http.delete(key + "/invoices/" + unused["id"], timeout=5)
+    result.raise_for_status()
+    for invoice, kind, content in (
+        (local, "receipt", b"%PDF-1"),
+        (foreign, "receipt", b"%PDF-3"),
+        (foreign, "proof", b"%PDF-proof"),
+    ):
+        http.headers["If-Match"] = str(result.json()["revision"])
+        result = http.put(
+            f"{key}/invoices/{invoice['id']}/attachments/{kind}",
+            files={"file": (kind + ".pdf", content, "application/pdf")},
+            data={
+                "size": str(len(content)),
+                "sha256": hashlib.sha256(content).hexdigest(),
+            },
+            timeout=5,
+        )
+        result.raise_for_status()
+    http.headers["If-Match"] = str(result.json()["revision"])
+    review = http.post(key + "/review", timeout=5)
+    review.raise_for_status()
+    assert review.json()["total"] == "245.26"
+    return {"revision": review.json()["revision"], "token": review.json()["token"]}
+
+
+def post(*, replay=False):
     with requests.Session() as http:
 
         def token(page):
@@ -67,48 +124,22 @@ def post():
             allow_redirects=False,
         )
         assert login.status_code == 303 and login.headers["Location"] == "/home"
-        data = {
-            "csrf_token": token("/dashboard"),
-            "draft_owner_id": "1",
-            "draft_id": DRAFT_ID,
-            "currency_3": "USD",
-            "total_cad_amount_3": "145.245",
-            "us_additional_fees_3": "2.01234567",
-        }
-        files = {"proof_of_payment_3": ("proof.pdf", b"%PDF-proof", "application/pdf")}
-        for n, vendor in [(1, "Local"), (3, "Foreign")]:
-            for name, value in {
-                "vendor_name": vendor,
-                "purchase_date": "2024-03-10",
-                "hst_gst_amount": "0",
-            }.items():
-                data[f"{name}_{n}"] = value
-            for name, value in {
-                "name": "Cable",
-                "usage": "Power",
-                "price": "100.00500001",
-                "quantity": "1",
-            }.items():
-                data[f"item_{name}_{n}_1"] = value
-            files[f"invoice_file_{n}"] = (
-                "receipt.pdf",
-                f"%PDF-{n}".encode(),
-                "application/pdf",
-            )
+        http.headers["X-CSRF-Token"] = token("/dashboard")
+        # Persist only the synthetic browser request across container replacement.
+        request = get_settings().sessions_root / "test-request.json"
+        if not replay:
+            request.write_text(json.dumps(prepare(http)))
+        original = json.loads(request.read_text())
+        http.headers["If-Match"] = str(original["revision"])
         start = time.monotonic()
         reply = http.post(
-            ORIGIN + "/submit-all-requests",
-            data=data,
-            files=files,
+            f"{ORIGIN}/api/drafts/{DRAFT_ID}/submit",
+            json={"token": original["token"]},
             timeout=10,
-            allow_redirects=False,
         )
-        assert (
-            reply.status_code == 303
-            and reply.headers["Location"] == f"/success?submission_id={DRAFT_ID}"
-        ), reply.headers
-        ref = reply.headers["X-Reimbursement-Reference"]
-        page = http.get(ORIGIN + reply.headers["Location"], timeout=4)
+        reply.raise_for_status()
+        ref = reply.json()["reference"]
+        page = http.get(f"{ORIGIN}/success?submission_id={DRAFT_ID}", timeout=4)
         assert ref in page.text
         print(
             f"Confirmed {ref} in {time.monotonic() - start:.3f}s including confirmation GET"
@@ -171,7 +202,7 @@ def verify(ambiguous):
         invoices = db.query(Receipt).order_by(Receipt.number).all()
         assert [(i.number, i.form_number, i.purchase_date) for i in invoices] == [
             (1, 1, date(2024, 3, 10)),
-            (2, 3, date(2024, 3, 10)),
+            (2, 2, date(2024, 3, 10)),
         ]
         assert invoices[1].paid_cad == Decimal("145.245")
         assert [i.total_cad for i in invoices] == [Decimal("100.01"), Decimal("145.25")]
@@ -254,7 +285,7 @@ if __name__ == "__main__":
             lambda: status() == ("needs_review" if case == "ambiguous" else "delivered")
         )
         before = remote()
-        ref = post()
+        ref = post(replay=True)
         with SessionLocal() as db:
             assert ref == db.query(Reimbursement).one().reference
         assert before == remote()

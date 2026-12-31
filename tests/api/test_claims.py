@@ -8,7 +8,6 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
-from starlette.datastructures import FormData
 
 from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
 from src.db.models import (
@@ -28,8 +27,8 @@ from src.services.submission_workflow import (
     accept_submission,
     batch_folder,
 )
+from tests.claim_client import BASE, headers
 
-BASE = "/api/drafts"
 CURRENT = BASE + "/current"
 FILE = b"%PDF-synthetic"
 
@@ -41,7 +40,7 @@ def test_production_requires_review_even_for_fresh_keys(monkeypatch):
         assert client.post("/submit-all-requests").status_code == 404
         assert client.post(f"/api/drafts/{uuid4()}/submit").status_code == 403
         with pytest.raises(SubmissionConflictError):
-            accept_submission(1, uuid4(), FormData())
+            accept_submission(1, uuid4(), 1, review_token="")
     finally:
         client.close()
 
@@ -65,10 +64,6 @@ def purchase(price="120"):
             }
         ],
     }
-
-
-def headers(revision=1):
-    return {"X-CSRF-Token": "test-csrf", "If-Match": str(revision)}
 
 
 def create(client, invoice=None):
@@ -148,6 +143,54 @@ def test_upload_integrity_replace_limits_and_sweep(site, signed_in_client, monke
     assert draft_files.sweep(apply=True) == 1
 
 
+def test_acceptance_rechecks_saved_files_and_limits(
+    site, signed_in_client, monkeypatch
+):
+    client, sessions = site
+    key, path = create(client)
+    state = upload(client, path).json()
+    review = client.post(key + "/review", headers=headers(2)).json()
+    receipt = next(draft_files.directory(1, state["id"]).glob("*.pdf"))
+
+    def send():
+        return client.post(
+            key + "/submit", headers=headers(2), json={"token": review["token"]}
+        )
+
+    receipt.write_bytes(FILE[:-1] + b"x")
+    assert send().status_code == 422
+    assert client.post(key + "/review", headers=headers(2)).status_code == 422
+    receipt.write_bytes(FILE)
+    with monkeypatch.context() as patch:
+        patch.setattr(get_settings(), "max_submission_upload_bytes", len(FILE) - 1)
+        assert send().status_code == 422
+    assert client.get(CURRENT).json()["attachments"] == state["attachments"]
+    assert not list(get_settings().sessions_root.glob("batch-*"))
+    with sessions() as db:
+        assert db.query(Reimbursement).count() == 0
+    assert send().json()["status"] == "received"
+
+
+def test_cad_claim_excludes_retained_usd_proof(site, signed_in_client):
+    client, sessions = site
+    key, path = create(
+        client, purchase() | {"currency": "USD", "total_cad_amount": "180"}
+    )
+    upload(client, path)
+    state = upload(client, path, 2, kind="proof").json()
+    cad = state["invoices"][0] | {"currency": "CAD"}
+    assert client.put(path, json=cad, headers=headers(3)).status_code == 200
+    review = client.post(key + "/review", headers=headers(4)).json()
+    assert review["total"] == "120.00"
+    response = client.post(
+        key + "/submit", headers=headers(4), json={"token": review["token"]}
+    )
+    assert response.json()["status"] == "received"
+    with sessions() as db:
+        assert db.query(Document).filter_by(kind="proof").count() == 0
+        assert db.query(Receipt).one().total_cad == Decimal("120.00")
+
+
 def test_owner_isolation_on_every_draft_path(site, signed_in_client):
     client, _ = site
     key, path = create(client)
@@ -205,17 +248,7 @@ def test_review_rechecks_revision_profile_and_immutable_files(
     with sessions.begin() as db:
         db.get(User, 1).void_cheque = b"%PDF-changed"
     assert send(second).status_code == 409
-    assert (
-        client.post(
-            "/submit-all-requests",
-            data={
-                "csrf_token": "test-csrf",
-                "draft_id": first["id"],
-                "draft_owner_id": "1",
-            },
-        ).status_code
-        == 409
-    )
+    assert client.post("/submit-all-requests").status_code == 404
     third = client.post(review, headers=headers(3)).json()
     result = send(third).json()
     assert send(third).json() == result

@@ -7,11 +7,8 @@ from src.core.assets import STATIC_ASSET_PREFIX
 from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM
 from src.db.models import Document, Receipt, ReceiptItem, Reimbursement
 from src.db.schema import DraftSubmission, User
-from src.routers import dashboard
-
-
-def tracked_data(draft_id):
-    return {"csrf_token": "test-csrf", "draft_id": draft_id, "draft_owner_id": "1"}
+from src.routers import drafts
+from tests.claim_client import BASE, headers, invoice, item, review_draft, submit_review
 
 
 def test_dashboard_uses_versioned_assets_instead_of_cached_legacy_urls(site):
@@ -44,22 +41,6 @@ def test_dashboard_requires_valid_stored_document_headers(site, column, value):
     assert 'id="draft-fields"' not in page.text
 
 
-def payload(key, price="100", content=b"%PDF-test", owner="1"):
-    return {
-        "data": {
-            **tracked_data(key),
-            "draft_owner_id": owner,
-            "vendor_name_1": "Vendor",
-            "purchase_date_1": "2024-02-12",
-            "item_name_1_1": "Cable",
-            "item_usage_1_1": "Sensors",
-            "item_price_1_1": price,
-            "item_quantity_1_1": "1",
-        },
-        "files": {"invoice_file_1": ("one.pdf", content, "application/pdf")},
-    }
-
-
 def legacy(sessions, key, status, age=0):
     with sessions.begin() as db:
         now = datetime.now(UTC) - timedelta(minutes=age)
@@ -76,7 +57,7 @@ def test_prior_delivery_blocks_even_stale_replays(site, status):
     key = str(uuid4())
     client.get("/test-login/1")
     legacy(sessions, key, status, 16)
-    response = client.post("/submit-all-requests", **payload(key))
+    response = review_draft(client, invoice(), key=key)
     assert response.status_code == 409
     with sessions() as db:
         assert db.query(Reimbursement).count() == 0
@@ -90,24 +71,30 @@ def test_correct_then_retry_after_profile_change_and_conflicting_reuse(
     key = str(uuid4())
     activity = []
     monkeypatch.setattr(
-        dashboard, "log_user_activity", lambda *args: activity.append(args)
+        drafts, "log_user_activity", lambda *args: activity.append(args)
     )
     legacy(sessions, key, "rejected")
-    submit = "/submit-all-requests"
-    assert client.post(submit, **payload(key, "1")).json()["error"] == "below_minimum"
-    first = client.post(submit, **payload(key))
-    ref = first.headers["x-reimbursement-reference"]
-    assert first.headers["location"] == f"/success?submission_id={key}"
+    purchase = invoice(items=[item(price="1")])
+    assert review_draft(client, purchase, key=key).status_code == 422
+    path = f"{BASE}/{key}"
+    invoice_path = f"{path}/invoices/{purchase['id']}"
+    purchase["items"][0]["price"] = "120"
+    assert (
+        client.put(invoice_path, json=purchase, headers=headers(2)).status_code == 200
+    )
+    review = client.post(path + "/review", headers=headers(3)).json()
+    first = submit_review(client, review)
+    ref = first.json()["reference"]
+    assert review_draft(client, invoice(), key=key).status_code == 409
     with sessions.begin() as db:
         db.get(User, 1).void_cheque = None
         db.get(User, 1).name = "Changed"
-    assert (
-        client.post(submit, **payload(key)).headers["x-reimbursement-reference"] == ref
-    )
+    assert submit_review(client, review).json()["reference"] == ref
     assert len(activity) == 1
-    assert client.post(submit, **payload(key, "123")).status_code == 409
-    assert client.post(submit, **payload(key, content=b"%PDF-other")).status_code == 409
-    page = client.get(first.headers["location"])
+    assert submit_review(client, review | {"token": "0" * 64}).status_code == 409
+    assert submit_review(client, review | {"revision": 4}).status_code == 409
+    location = f"/success?submission_id={key}"
+    page = client.get(location)
     assert ref in page.text and "Received" in page.text
     url = f"/submissions/{ref}/report"
     assert client.get(url).content.startswith(b"PK")
@@ -115,68 +102,34 @@ def test_correct_then_retry_after_profile_change_and_conflicting_reuse(
         assert db.query(Reimbursement).one().profile["name"] == "User 1"
     client.get("/test-login/2")
     assert client.get(url).status_code == 404
-    assert client.get(first.headers["location"]).headers["location"] == "/dashboard"
-    assert (
-        client.post(submit, **payload(key, owner="2")).headers[
-            "x-reimbursement-reference"
-        ]
-        != ref
-    )
+    assert client.get(location).headers["location"] == "/dashboard"
+    assert submit_review(client, review).status_code == 404
+    # Another owner can use the same draft ID but cannot replay this review.
+    other = review_draft(client, invoice(), key=key).json()
+    assert submit_review(client, review).status_code == 409
+    assert submit_review(client, other).json()["reference"] != ref
 
 
 @pytest.mark.parametrize("key", ["", "wrong", None])
 def test_no_untracked_post(signed_in_client, key):
-    body = payload(key)
-    if key is None:
-        del body["data"]["draft_id"]
-    assert signed_in_client.post("/submit-all-requests", **body).status_code == 400
+    body = {"invoices": [invoice()]}
+    if key is not None:
+        body["id"] = key
+    assert signed_in_client.post(BASE, json=body, headers=headers(0)).status_code == 422
 
 
-def test_old_tab_cannot_submit_for_a_different_signed_in_user(site):
+def test_full_size_batch_accepts_all_receipts_and_proofs(site, signed_in_client):
     client, sessions = site
-    client.get("/test-login/2")
-    draft_id = str(uuid4())
-    assert (
-        client.post("/submit-all-requests", data=tracked_data(draft_id)).status_code
-        == 409
-    )
-    with sessions() as db:
-        assert db.query(DraftSubmission).count() == 0
-
-
-def test_full_size_batch_has_room_for_receipts_and_tracking_fields(site):
-    client, sessions = site
-    client.get("/test-login/1")
-    data = tracked_data(str(uuid4()))
-    files = {}
-    for number in range(1, MAX_FORMS + 1):
-        for name, value in {
-            "vendor_name": "Vendor",
-            "purchase_date": "2024-01-01",
-            "currency": "USD",
-            "subtotal_amount": "0",
-            "discount_amount": "0",
-            "hst_gst_amount": "0",
-            "shipping_amount": "0",
-            "us_subtotal": "50",
-            "us_additional_fees": "0",
-            "total_cad_amount": "75",
-        }.items():
-            data[f"{name}_{number}"] = value
-        for item in range(1, MAX_ITEMS_PER_FORM + 1):
-            for field, value in {
-                "name": "Part",
-                "usage": "Test",
-                "quantity": "1",
-                "price": "1",
-                "total": "1",
-            }.items():
-                data[f"item_{field}_{number}_{item}"] = value
-        for name in ("invoice_file", "proof_of_payment"):
-            files[f"{name}_{number}"] = ("file.pdf", b"%PDF-test", "application/pdf")
-
-    response = client.post("/submit-all-requests", data=data, files=files)
-    assert response.headers["location"] == f"/success?submission_id={data['draft_id']}"
+    purchases = [
+        invoice(
+            currency="USD",
+            total_cad_amount="75",
+            items=[item(price="1") for _ in range(MAX_ITEMS_PER_FORM)],
+        )
+        for _ in range(MAX_FORMS)
+    ]
+    review = review_draft(client, *purchases).json()
+    assert submit_review(client, review).json()["status"] == "received"
     with sessions() as db:
         assert db.query(Receipt).count() == 25
         assert db.query(ReceiptItem).count() == 1250

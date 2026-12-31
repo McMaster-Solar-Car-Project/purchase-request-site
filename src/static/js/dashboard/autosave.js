@@ -1,12 +1,20 @@
-import { request } from "./api.js";
+import { mutation, request } from "./api.js";
 import { render, refresh, values } from "./forms.js";
 
 const $ = id => document.getElementById(id);
+
+// Compare fields by name. DOM order differs from the server's JSON field order.
+function sameValues(sent, saved) {
+    if (sent === null || typeof sent !== "object") return sent === saved;
+    return saved && Object.keys(sent).length === Object.keys(saved).length
+        && Object.entries(sent).every(([key, value]) => sameValues(value, saved[key]));
+}
 
 export class DashboardAutosave {
     dirty = new Set();
     state = null;
     saving = null;
+    pending = null;
     busy = false;
     failed = false;
 
@@ -17,10 +25,10 @@ export class DashboardAutosave {
             $("review").disabled = true;
             this.status("Saving…");
             clearTimeout(this.timer);
-            this.timer = setTimeout(() => this.flush().catch(() => this.recover()), 320);
+            this.timer = setTimeout(() => this.autosave(), 320);
         });
         window.addEventListener("beforeunload", event => {
-            if (this.dirty.size || this.saving || this.busy || this.failed) {
+            if (this.dirty.size || this.pending || this.saving || this.busy || this.failed) {
                 event.preventDefault();
                 event.returnValue = true;
             }
@@ -29,7 +37,7 @@ export class DashboardAutosave {
             if (event.persisted) location.reload();
         });
         document.addEventListener("visibilitychange", () => {
-            if (document.hidden && !this.failed && !this.busy) this.flush().catch(() => this.recover());
+            if (document.hidden) this.autosave();
         });
         for (const link of document.querySelectorAll('.site-header a, .claim-owner a')) {
             link.addEventListener("click", event => {
@@ -63,15 +71,25 @@ export class DashboardAutosave {
     }
 
     async drain() {
-        while (this.dirty.size) {
-            const card = this.dirty.values().next().value;
-            this.dirty.delete(card);
-            try {
+        while (this.pending || this.dirty.size) {
+            if (!this.pending) {
+                const card = this.dirty.values().next().value;
+                this.dirty.delete(card);
                 const purchase = values(card);
-                const draft = this.state;
-                this.state = await request(`/${draft.id}/invoices/${purchase.id}`, "PUT", purchase, draft.revision);
+                const save = mutation(`/invoices/${purchase.id}`, "PUT", purchase, (saved, draft) =>
+                    sameValues(draft.invoices.map(p => p.id === purchase.id ? purchase : p), saved.invoices)
+                    && sameValues(draft.attachments, saved.attachments));
+                // Typing during a save queues a separate edit behind this one.
+                this.pending = { card, save };
+            }
+            try {
+                this.state = await this.pending.save(this.state);
+                this.pending = null;
             } catch (error) {
-                this.dirty.add(card);
+                if ([400, 422].includes(error.status)) {
+                    this.dirty.add(this.pending.card);
+                    this.pending = null;
+                }
                 this.error = error;
                 throw error;
             }
@@ -82,9 +100,19 @@ export class DashboardAutosave {
 
     async flush() {
         clearTimeout(this.timer);
-        while (this.saving || this.dirty.size) {
+        while (this.saving || this.pending || this.dirty.size) {
             this.saving ??= this.drain().finally(() => { this.saving = null; });
             await this.saving;
+        }
+    }
+
+    async autosave() {
+        if (this.failed || this.busy) return;
+        try {
+            await this.flush();
+        } catch {
+            // If an action is waiting for this save, run() owns its retry.
+            if (!this.busy) this.recover();
         }
     }
 
@@ -118,6 +146,7 @@ export class DashboardAutosave {
 
     recover(action, retryLabel = "Retry save") {
         if (this.failed) return;
+        clearTimeout(this.timer);
         this.failed = true;
         $("editor").inert = true;
         $("check").inert = true;
@@ -146,9 +175,9 @@ export class DashboardAutosave {
                 this.status(this.dirty.size ? "Unsaved changes" : "Previous version kept");
             };
         } else if ([409, 404].includes(error.status) && this.state) {
-            clearTimeout(this.timer);
             retry.hidden = true;
-            $("failure").textContent = this.dirty.size
+            const edited = this.pending || this.dirty.size;
+            $("failure").textContent = edited
                 ? "This draft changed. Copy any unsaved text before loading the saved version."
                 : "The draft or profile changed. Load the saved version and check your receipts before continuing.";
             $("editor").inert = false;
@@ -156,7 +185,8 @@ export class DashboardAutosave {
             for (const control of $("editor").querySelectorAll("button, select, input[type=file]")) control.disabled = true;
             $("latest").hidden = false;
             $("latest").onclick = () => {
-                if (this.dirty.size && !confirm("Discard your unsaved edits and load the saved version?")) return;
+                if (edited && !confirm("Discard your unsaved edits and load the saved version?")) return;
+                this.pending = null;
                 this.dirty.clear();
                 this.failed = false;
                 location.reload();

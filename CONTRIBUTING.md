@@ -178,7 +178,19 @@ these commands.
 - `enable ID` and `disable ID` change access. `invite-new EMAIL` creates a new
   profile. `make-admin EMAIL` bootstraps an officer at an existing login.
 
-### Reimbursement amounts
+### Drafts and reimbursement amounts
+
+The dashboard saves incomplete purchases under `/api/drafts`. If a reply is
+lost, Retry checks the signed-in member's saved revision before resending
+the edit. A matching change confirms the save. A different edit requires
+the member to check the saved version. Keep the tab open until the save
+is confirmed.
+
+Use `validated_claim` in `src/models/drafts.py` for review and submission.
+It returns the invoices in receipt order using the same calculations as the
+draft preview. Only file uploads use multipart requests in this flow.
+Submit the reviewed revision and token to `/api/drafts/{id}/submit`. Repeating
+that request returns the original reference.
 
 Keep full decimal precision through item totals, discounts, tax and shipping.
 For USD receipts, use the actual CAD charge and keep the original charge for

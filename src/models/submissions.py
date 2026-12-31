@@ -14,6 +14,14 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_valida
 from src.core.business_time import business_time
 
 
+class SubmissionError(Exception):
+    """A batch that can be corrected and retried before delivery."""
+
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
 def _blank_to_zero(value: object) -> object:
     if value is None:
         return 0
@@ -98,3 +106,20 @@ class Invoice(BaseModel):
         if self.us_total <= 0 or self.paid_cad <= 0:
             return Decimal(0)
         return self.paid_cad / self.us_total
+
+
+def check_amounts(invoice: Invoice) -> None:
+    number = invoice.form_number
+    # Calculated subtotals have the same eight whole digits as posted money fields.
+    if invoice.subtotal_amount >= Decimal("100000000"):
+        raise SubmissionError(
+            "invalid_submission", f"Invoice {number} subtotal is too large"
+        )
+    if invoice.is_usd and invoice.paid_cad <= 0:
+        raise SubmissionError(
+            "missing_cad_amount", f"Invoice {number} needs its Canadian amount"
+        )
+    if invoice.is_usd and invoice.us_total <= 0:
+        raise SubmissionError(
+            "zero_usd_total", f"Invoice {number} has a zero USD total"
+        )
