@@ -337,7 +337,7 @@ def test_pages_ignore_query_email(pipeline, page):
         assert 'href="/edit-profile"' in response.text
         assert 'href="/submissions"' in response.text
         assert "at least $125.50" in response.text
-        assert 'data-minimum-total-cents="12550"' in response.text
+        assert 'id="progress" max="125.50"' in response.text
     else:
         assert 'href="/dashboard"' in response.text
         assert 'href="/edit-profile" aria-current="page"' in response.text
@@ -349,5 +349,4 @@ def test_dashboard_shows_configured_upload_limits(pipeline):
     html = pipeline.client.get("/dashboard").text
     assert "18 KiB in total per draft" in html
     assert 'data-max-file-bytes="8192"' in html
-    assert 'data-max-batch-bytes="18432"' in html
     assert html.count("Up to 8 KiB per file.") == 2

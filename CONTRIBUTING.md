@@ -89,7 +89,9 @@ both emulator variables. Serve the site over HTTPS and trust only your reverse p
 
 Grant Firebase Authentication Admin, enable Sheets and Drive, and give the service
 account edit access to the Finance spreadsheet. For a Shared Drive, grant access
-to the destination folder too and leave both Drive overrides empty.
+to the destination folder too and leave `DRIVE_OAUTH_JSON` empty.
+The worker rejects a nonempty `DRIVE_SERVICE_ACCOUNT_JSON` from the old uploader.
+Remove that setting before upgrading.
 
 Firebase Hosting redirects `/` to the member sign-in page. Keep the Google verification
 file in `hosting/`. Use `https://solar-car-purchase-requests.web.app/about` as the
@@ -133,14 +135,6 @@ It sends in the background and logs Gmail acceptance or the failure stage.
 An interrupted send needs a new request. Clear the setting and recreate the
 app to switch back to Firebase delivery. Local tests use the emulator.
 
-For the first import, pause writes and back up Neon. Before upgrading, run
-`uv run python -m ops.import_members --export`. Check every proposed `login_email`
-in `.private/members.json` against club records. Use `--apply PROJECT_ID` with the
-reviewed roster and production settings to provision accounts without sending mail.
-Repeat to resume. Both commands accept `--roster PATH`. Use a direct Neon connection.
-The migration removes old credentials. Only a verified Firebase identity with a
-matching administrator grant can claim the original member ID.
-
 ### Adding a member
 
 1. In Firebase Console, open **Authentication → Users → Add user**. Enter the
@@ -154,7 +148,9 @@ matching administrator grant can claim the original member ID.
 Use a dedicated Firebase project for the site. The app checks that public signup
 is disabled before accepting a password-only account without a grant. Firebase
 user records don't identify who created the account. If signup was ever open,
-review those accounts first. Keep imported members' grants intact.
+review those accounts first. Keep imported members' `purchase:<id>` UIDs and
+matching `purchase_member` claims intact. They link verified logins to the
+original Neon profiles.
 
 The operator CLI (`uv run python -m src.accounts`) still supports `lookup EMAIL`,
 `disable ID` and `enable ID` from a trusted environment. To resume an interrupted

@@ -20,7 +20,6 @@ import os
 from base64 import b64decode
 from src.db.schema import SessionLocal,User
 from src.services.accounts import firebase
-from import_members import provision
 assert os.environ['DATABASE_URL']=='postgresql://postgres@postgres/postgres'
 api=firebase()
 assert api.emulated and os.environ["FIREBASE_PROJECT_ID"] == "demo-purchase"
@@ -34,8 +33,9 @@ for i in range(6):
     api.create_user(uid=uid,email=f'user{i}@example.org',password='LocalOnly123!',email_verified=True)
     if i:
         api.set_custom_user_claims(uid, {'purchase_member':i if i!=5 else 'new'})
-for _ in range(2):
-    provision(api, {77:"user77@example.org"})
+# An imported member who hasn't set a password or linked their original profile yet.
+api.create_user(uid="purchase:77", email="user77@example.org", email_verified=False)
+api.set_custom_user_claims("purchase:77", {"purchase_member": 77})
 with SessionLocal.begin() as db:
     db.add(User(id=77,name="Original", email="finance@example.org",personal_email="etransfer@example.org",address="123 Test Street",team="Test",enabled=False))
     for i in range(1,5):
@@ -136,8 +136,6 @@ def app_origin():
                 "90",
                 "app",
             )
-            shutil.copy("ops/import_members.py", root)
-            compose("cp", "import_members.py", "app:/app/import_members.py")
             compose("exec", "-T", "app", "python", "-", stdin=SEED)
             yield "http://" + compose("port", "app", "8000").strip()
         finally:

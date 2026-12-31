@@ -8,8 +8,6 @@ from sqlalchemy.orm import sessionmaker
 
 from src.core.settings import get_settings
 from src.db.models import (
-    PDF_HEADER,
-    PNG_HEADER,
     Base,
     ClaimDraft,
     DeliveryAudit,
@@ -24,8 +22,6 @@ from src.db.models import (
 )
 
 __all__ = [
-    "PDF_HEADER",
-    "PNG_HEADER",
     "Base",
     "DraftSubmission",
     "SessionLocal",
@@ -35,14 +31,12 @@ __all__ = [
     "get_db",
 ]
 
-_normalize_postgres_url = normalize_postgres_url
-
 
 def _resolve_database_url() -> str:
     settings = get_settings()
     raw_url = settings.database_url
     if raw_url:
-        return _normalize_postgres_url(raw_url)
+        return normalize_postgres_url(raw_url)
     if settings.is_testing:
         return "sqlite:////tmp/purchase_request_site_pytest.sqlite3"
     raise ValueError("❌ Database URL not set. Provide DATABASE_URL.")

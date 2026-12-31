@@ -1,4 +1,3 @@
-import json
 from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
@@ -20,7 +19,6 @@ def _settings(environment: str = "testing", **overrides: object) -> Settings:
         "FIREBASE_API_KEY": "synthetic",
         "FIREBASE_BROWSER_EMULATOR": "",
         "DATABASE_URL": "postgresql://user:password@database.example/app",
-        "HOST": "0.0.0.0",
         "GOOGLE_SHEET_ID": "sheet-id",
         "GOOGLE_DRIVE_FOLDER_ID": "production-folder-id",
         "GOOGLE_TEST_DRIVE_FOLDER_ID": "test-folder-id",
@@ -46,11 +44,11 @@ def test_testing_environment_uses_test_drive_parent() -> None:
     "scheme", ["postgres", "postgresql", "postgresql+psycopg2", "postgresql+psycopg"]
 )
 def test_postgres_urls_select_psycopg3_and_preserve_connection_options(scheme):
-    from src.db.schema import _normalize_postgres_url
+    from src.db.models import normalize_postgres_url
 
     connection = "user:p%40ss@db.example/app?sslmode=require"
     assert (
-        _normalize_postgres_url(f"{scheme}://{connection}")
+        normalize_postgres_url(f"{scheme}://{connection}")
         == f"postgresql+psycopg://{connection}"
     )
 
@@ -185,18 +183,11 @@ def test_production_refuses_unsigned_emulator_tokens(monkeypatch):
     settings.require_firebase()
 
 
-@pytest.mark.parametrize("separate_drive", [False, True])
-def test_google_account_routing(monkeypatch, separate_drive):
+def test_shared_drive_uses_the_same_service_account_as_sheets(monkeypatch):
     monkeypatch.delenv("FIREBASE_AUTH_EMULATOR_HOST", raising=False)
-    uploader = {
-        "project_id": "old-project",
-        "client_email": "uploader@example.org",
-        "private_key": "synthetic",
-    }
     settings = _settings(
         "production",
         SESSION_SECRET="stable-production-secret-123456789",
-        DRIVE_SERVICE_ACCOUNT_JSON=json.dumps(uploader) if separate_drive else "",
     )
     monkeypatch.setattr(accounts, "get_settings", lambda: settings)
     monkeypatch.setattr(finance, "get_settings", lambda: settings)
@@ -214,25 +205,25 @@ def test_google_account_routing(monkeypatch, separate_drive):
             for call in credentials.call_args_list
         }
     assert clients == {
-        "https://www.googleapis.com/auth/drive": (
-            uploader["client_email"] if separate_drive else "client@example.com"
-        ),
+        "https://www.googleapis.com/auth/drive": "client@example.com",
         "https://www.googleapis.com/auth/spreadsheets": "client@example.com",
     }
 
 
-def test_bad_drive_override_never_falls_back_or_logs_the_key():
+@pytest.mark.parametrize("oauth", ["", "{}"])
+def test_retired_uploader_blocks_worker_before_choosing_credentials(monkeypatch, oauth):
     settings = _settings(
         "production",
         SESSION_SECRET="stable-production-secret-123456789",
         GOOGLE_SETTINGS__PRIVATE_KEY="private-test-value",
         DRIVE_SERVICE_ACCOUNT_JSON='{"private_key":"private-test-value"}',
+        DRIVE_OAUTH_JSON=oauth,
     )
+    monkeypatch.setattr(finance, "get_settings", lambda: settings)
     assert "private-test-value" not in repr(settings)
-    with pytest.raises(ValueError, match="^Check DRIVE_SERVICE_ACCOUNT_JSON$"):
-        _ = settings.drive_service_account_info
-    with pytest.raises(ValueError, match="production only"):
-        _ = _settings(DRIVE_SERVICE_ACCOUNT_JSON="{}").drive_service_account_info
+    with pytest.raises(ValueError, match="retired DRIVE_SERVICE_ACCOUNT_JSON") as exc:
+        finance.Finance()
+    assert "private-test-value" not in str(exc.value)
 
 
 def test_drive_oauth_never_falls_back_or_exposes_bad_credentials():
@@ -243,11 +234,6 @@ def test_drive_oauth_never_falls_back_or_exposes_bad_credentials():
         _ = settings.drive_grant
     with pytest.raises(ValueError, match="requires production"):
         _ = _settings(DRIVE_OAUTH_JSON="{}").drive_grant
-    settings = _settings(
-        "production", **prod, DRIVE_OAUTH_JSON="{}", DRIVE_SERVICE_ACCOUNT_JSON="{}"
-    )
-    with pytest.raises(ValueError, match="empty DRIVE_SERVICE_ACCOUNT_JSON"):
-        _ = settings.drive_grant
 
 
 def test_http_origin_only_allowed_on_test_loopback():

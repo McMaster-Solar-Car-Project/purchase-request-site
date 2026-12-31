@@ -2,11 +2,6 @@
   overflow-wrap: anywhere;
 }
 
-.form-stack {
-  display: grid;
-  gap: 0.95rem;
-}
-
 .form-grid,
 .document-grid {
   display: grid;

@@ -76,7 +76,6 @@ def test_versioned_assets_serve_entry_script_and_relative_imports() -> None:
         for path in imports:
             assert client.get(urljoin(css_url, path)).status_code == 200
 
-        legacy = client.get("/static/js/dashboard.js")
-        assert legacy.text == entry.text
+        assert client.get("/static/js/dashboard.js").status_code == 404
     finally:
         client.close()
