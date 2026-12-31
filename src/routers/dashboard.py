@@ -51,18 +51,15 @@ def dashboard(
         request=request,
         name="dashboard.html",
         context={
-            "title": "Purchase Request Site",
             "today": business_time().date().isoformat(),
             "user": user,
             "profile_is_complete": is_user_profile_complete(user),
             "max_items_per_form": MAX_ITEMS_PER_FORM,
             "max_forms": MAX_FORMS,
             "max_file_bytes": settings.max_upload_file_bytes,
-            "max_batch_bytes": settings.max_submission_upload_bytes,
             "file_limit": file_limit,
             "batch_limit": batch_limit,
             "minimum_total_cad_amount": f"{settings.minimum_total_cad_amount:.2f}",
-            "minimum_total_cad_cents": int(settings.minimum_total_cad_amount * 100),
         },
         headers={"Cache-Control": "no-store"},
     )

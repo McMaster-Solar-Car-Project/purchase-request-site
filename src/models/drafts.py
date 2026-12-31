@@ -83,7 +83,7 @@ def numbered_fields(purchase: dict, number: int) -> dict[str, str]:
 
 
 def money(amount: Decimal) -> str:
-    # A USD bank charge may have more than two places. Never round a gap to zero.
+    # Item subtotals and previously accepted claims may include fractional cents.
     return (
         format(amount, ".2f")
         if amount == amount.quantize(Decimal("0.01"))

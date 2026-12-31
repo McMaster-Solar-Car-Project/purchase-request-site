@@ -188,8 +188,14 @@ def test_recalculates_cad_from_items_and_fees(pipeline):
 def test_decimal_quantity_and_exponent_discount_match_dashboard(pipeline):
     data = invoice(discount_amount="1e1") | item(quantity="2.0", price="1.200025e2")
     assert pipeline.submit(data, receipt()) == "received"
-    assert pipeline.invoices[0].subtotal_amount == Decimal("240.01")
+    assert pipeline.invoices[0].subtotal_amount == Decimal("240.005")
     assert pipeline.invoices[0].total_cad_amount == Decimal("230.01")
+
+
+def test_discount_applies_before_rounding_the_receipt(pipeline):
+    data = invoice(discount_amount="0.00000001") | item(price="100.005")
+    assert pipeline.submit(data, receipt()) == "received"
+    assert pipeline.invoices[0].total_cad_amount == Decimal("100.00")
 
 
 def test_recalculates_usd_subtotal_from_items(pipeline):
@@ -201,8 +207,8 @@ def test_recalculates_usd_subtotal_from_items(pipeline):
     ) | item(price="80.123")
     assert pipeline.submit(data, receipt() | proof()) == "received"
     purchase = pipeline.invoices[0]
-    assert purchase.subtotal_amount == Decimal("80.12")
-    assert purchase.us_total == Decimal("100.12")
+    assert purchase.subtotal_amount == Decimal("80.123")
+    assert purchase.us_total == Decimal("100.123")
     assert purchase.total_cad_amount == Decimal("135")
 
 
@@ -337,7 +343,7 @@ def test_pages_ignore_query_email(pipeline, page):
         assert 'href="/edit-profile"' in response.text
         assert 'href="/submissions"' in response.text
         assert "at least $125.50" in response.text
-        assert 'data-minimum-total-cents="12550"' in response.text
+        assert 'id="progress" max="125.50"' in response.text
     else:
         assert 'href="/dashboard"' in response.text
         assert 'href="/edit-profile" aria-current="page"' in response.text
@@ -349,5 +355,4 @@ def test_dashboard_shows_configured_upload_limits(pipeline):
     html = pipeline.client.get("/dashboard").text
     assert "18 KiB in total per draft" in html
     assert 'data-max-file-bytes="8192"' in html
-    assert 'data-max-batch-bytes="18432"' in html
     assert html.count("Up to 8 KiB per file.") == 2

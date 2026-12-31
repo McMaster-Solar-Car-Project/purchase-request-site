@@ -36,6 +36,7 @@ from src.services.submission_tracking import (
 )
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024
+REVIEW_POLICY = "round-final-cad-per-receipt-half-up"
 DOCUMENT_UPLOAD_TYPES = {
     ".pdf": ("application/pdf", (b"%PDF-",)),
     ".png": ("image/png", (b"\x89PNG\r\n\x1a\n",)),
@@ -281,6 +282,7 @@ def _replay(batch: Reimbursement, digest: str) -> Acceptance:
 def review_stamp(user: User, draft: ClaimDraft) -> str:
     """Pin the reviewed profile, document versions and policy to one revision."""
     values = [
+        REVIEW_POLICY,
         draft.user_id,
         draft.id,
         draft.revision,

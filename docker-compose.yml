@@ -13,8 +13,6 @@ services:
     environment: &runtime
       ENVIRONMENT: ${ENVIRONMENT:-testing}
       PYTHONUNBUFFERED: "1"
-      HOST: 0.0.0.0
-      PORT: "8000"
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL for the app and migrations}
       SESSION_SECRET: ${SESSION_SECRET:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://localhost}
@@ -22,6 +20,7 @@ services:
       FIREBASE_API_KEY: ${FIREBASE_API_KEY:-}
       FIREBASE_AUTH_EMULATOR_HOST: ${FIREBASE_AUTH_EMULATOR_HOST:-}
       FIREBASE_BROWSER_EMULATOR: ${FIREBASE_BROWSER_EMULATOR:-}
+      # Keep any retired uploader key out of the app. The worker rejects it.
       DRIVE_SERVICE_ACCOUNT_JSON: ""
       DRIVE_OAUTH_JSON: ""
       GMAIL_OAUTH_JSON: ${GMAIL_OAUTH_JSON:-}

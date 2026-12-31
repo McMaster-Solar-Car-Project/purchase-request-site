@@ -113,7 +113,7 @@ class Finance:
                 )
             else:
                 drive = Credentials.from_service_account_info(
-                    settings.drive_service_account_info,
+                    settings.google_service_account_info,
                     scopes=["https://www.googleapis.com/auth/drive"],
                 )
             sheets = Credentials.from_service_account_info(

@@ -231,9 +231,7 @@ input[type="number"] {
   text-underline-offset: 0.18em;
 }
 
-.eyebrow,
-.section-kicker,
-.panel-kicker {
+.eyebrow {
   margin: 0 0 0.55rem;
   color: var(--accent);
   font-family: var(--font-mono);

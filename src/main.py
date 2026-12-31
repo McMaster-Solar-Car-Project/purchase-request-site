@@ -182,7 +182,6 @@ def create_app() -> FastAPI:
         GZipMiddleware(StaticFiles(directory=STATIC_DIRECTORY), compresslevel=4),
         name="versioned_static",
     )
-    application.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")
 
     application.include_router(auth_router)
     application.include_router(home_router)
@@ -210,17 +209,3 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    settings = get_settings()
-    logger.info(f"Starting server at {datetime.now().isoformat()}")
-    uvicorn.run(
-        app,
-        host=settings.host,
-        port=settings.port,
-        reload=settings.debug,
-        access_log=False,
-    )

@@ -1,16 +1,28 @@
 import hashlib
 import os
+from contextlib import closing
 from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from starlette.datastructures import FormData
 
-from src.core.settings import get_settings
-from src.db.models import ClaimDraft, Document, DraftSubmission, Reimbursement, User
+from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
+from src.db.models import (
+    ClaimDraft,
+    Document,
+    DraftSubmission,
+    Receipt,
+    Reimbursement,
+    User,
+)
 from src.main import create_app
-from src.services import draft_files
+from src.services import draft_files, submission_workflow
+from src.services.delivery import Plan
+from src.services.finance import SheetRow
 from src.services.submission_workflow import (
     SubmissionConflictError,
     accept_submission,
@@ -267,11 +279,70 @@ def test_existing_submission_protects_draft_id(site, signed_in_client, status):
     assert response.status_code == (200 if status == "rejected" else 409)
 
 
+def test_payable_rounds_each_receipt_once_across_outputs(site, signed_in_client):
+    client, sessions = site
+    cad = purchase("50.002")
+    cad["items"][0]["quantity"] = "2"
+    cad.update(discount_amount="0.003", hst_gst_amount="0.002", shipping_amount="0.002")
+    usd = purchase("80.123") | {
+        "currency": "USD",
+        "us_additional_fees": "0.00000001",
+        "total_cad_amount": "100.005",
+    }
+    key, path = create(client, cad)
+    assert upload(client, path).status_code == 200
+    assert (
+        client.post(key + "/invoices", json=usd, headers=headers(2)).status_code == 200
+    )
+    foreign = key + "/invoices/" + usd["id"]
+    assert upload(client, foreign, 3).status_code == 200
+    saved = upload(client, foreign, 4, kind="proof").json()
+    review = client.post(key + "/review", headers=headers(5)).json()
+    assert saved["total"] == review["total"] == "200.02"
+    assert review["previews"][cad["id"]]["subtotal"] == "100.004"
+    assert [p["amount"] for p in review["previews"].values()] == ["100.01", "100.01"]
+    result = client.post(
+        key + "/submit", headers=headers(5), json={"token": review["token"]}
+    )
+    ref = result.json()["reference"]
+    assert "$200.02 CAD" in client.get("/success?submission_id=" + review["id"]).text
+    assert "$200.02 CAD" in client.get("/submissions").text
+    with sessions() as db:
+        batch = db.get_one(Reimbursement, ref)
+        assert batch.total_cad == Decimal("200.02")
+        receipts = db.query(Receipt).order_by(Receipt.number).all()
+        assert [r.total_cad for r in receipts] == [Decimal("100.01")] * 2
+        assert receipts[1].paid_cad == Decimal("100.005")
+        plan = Plan.load(db, batch)
+        plan.progress.update(month="month", folder="folder")
+        row = dict(plan.targets())["sheet"]
+        assert isinstance(row, SheetRow) and row.values[6] == "$200.02"
+    folder = batch_folder(get_settings().sessions_root, ref)
+    with closing(load_workbook(next(folder.glob("*PurchaseRequest*.xlsx")))) as book:
+        assert [s["F62"].value for s in book] == [100.01, 100.01]
+        assert book["Receipt2"]["F61"].value == 80.12300001
+    with closing(load_workbook(next(folder.glob("*ExpenseReport*.xlsx")))) as book:
+        assert [book.active[c].value for c in ("G6", "G7")] == [100.01, 100.01]
+        assert book.active["E7"].value == pytest.approx(100.005 / 80.12300001)
+
+
+def test_old_rounding_policy_requires_new_review(signed_in_client, monkeypatch):
+    client = signed_in_client
+    key, path = create(client, purchase("100.005"))
+    assert upload(client, path).status_code == 200
+    with monkeypatch.context() as previous:
+        previous.setattr(submission_workflow, "REVIEW_POLICY", "previous")
+        old = client.post(key + "/review", headers=headers(2)).json()
+    response = client.post(
+        key + "/submit", headers=headers(2), json={"token": old["token"]}
+    )
+    assert response.status_code == 409
+    new = client.post(key + "/review", headers=headers(2)).json()
+    assert new["token"] != old["token"]
+    assert new["invoices"] == old["invoices"]
+
+
 def test_configured_minimum_and_review_limits(signed_in_client, monkeypatch):
-    from decimal import Decimal
-
-    from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM
-
     client = signed_in_client
     monkeypatch.setattr(get_settings(), "minimum_total_cad_amount", Decimal("300"))
     invoice = purchase("4")

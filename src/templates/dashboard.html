@@ -20,8 +20,7 @@
     {% else %}
     <noscript>Enable JavaScript to edit and save your receipts.</noscript>
     <div id="claims" data-owner="{{ user.id }}" data-max-forms="{{ max_forms }}" data-max-items="{{ max_items_per_form }}"
-        data-max-file-bytes="{{ max_file_bytes }}" data-max-batch-bytes="{{ max_batch_bytes }}"
-        data-minimum-total-cents="{{ minimum_total_cad_cents }}" data-today="{{ today }}">
+        data-max-file-bytes="{{ max_file_bytes }}" data-today="{{ today }}">
         <div id="recovery" class="claim-alert" hidden>
             <p id="failure" role="alert" tabindex="-1"></p>
             <div class="claim-tools">

@@ -44,9 +44,6 @@ class Settings(BaseSettings):
     )
     sentry_dsn: str | None = Field(default=None, alias="SENTRY_DSN")
     session_secret: str | None = Field(default=None, alias="SESSION_SECRET")
-    host: str = Field(default="0.0.0.0", alias="HOST")
-    port: int = Field(default=8000, alias="PORT")
-    debug: bool = Field(default=False, alias="DEBUG")
     sessions_root: Path = Field(default=Path("sessions"), alias="SESSIONS_ROOT")
     minimum_total_cad_amount: Decimal = Field(
         default=Decimal("100.00"),
@@ -130,7 +127,7 @@ class Settings(BaseSettings):
         default="",
         alias="GOOGLE_TEST_DRIVE_FOLDER_ID",
     )
-    drive_service_account: SecretStr = Field(
+    retired_drive_account: SecretStr = Field(
         default=SecretStr(""), alias="DRIVE_SERVICE_ACCOUNT_JSON"
     )
     drive_oauth: SecretStr = Field(default=SecretStr(""), alias="DRIVE_OAUTH_JSON")
@@ -211,8 +208,6 @@ class Settings(BaseSettings):
             root
         ):
             raise ValueError("SESSIONS_ROOT must be separate from public static files")
-        if not self.host.strip():
-            raise ValueError("Missing required settings values: host")
         if self.is_production:
             self.require_google_settings()
             if not self.database_url:
@@ -280,31 +275,18 @@ class Settings(BaseSettings):
 
     @property
     def drive_grant(self) -> DriveGrant | None:
+        # Never silently switch an older deployment to another Google account.
+        if self.retired_drive_account.get_secret_value():
+            raise ValueError("Remove the retired DRIVE_SERVICE_ACCOUNT_JSON setting")
         raw = self.drive_oauth.get_secret_value()
         if not raw:
             return None
-        if not self.is_production or self.drive_service_account.get_secret_value():
-            raise ValueError(
-                "DRIVE_OAUTH_JSON requires production and an empty DRIVE_SERVICE_ACCOUNT_JSON"
-            )
+        if not self.is_production:
+            raise ValueError("DRIVE_OAUTH_JSON requires production")
         try:
             return DriveGrant.model_validate_json(raw)
         except ValueError:
             raise ValueError("Check DRIVE_OAUTH_JSON") from None
-
-    @property
-    def drive_service_account_info(self) -> dict[str, Any]:
-        override = self.drive_service_account.get_secret_value()
-        if not override:
-            return self.google_service_account_info
-        if not self.is_production:
-            raise ValueError("DRIVE_SERVICE_ACCOUNT_JSON is for production only")
-        try:
-            return GoogleServiceAccountEnv.model_validate_json(
-                override
-            ).to_service_account_info()
-        except ValueError:
-            raise ValueError("Check DRIVE_SERVICE_ACCOUNT_JSON") from None
 
 
 @lru_cache(maxsize=1)
