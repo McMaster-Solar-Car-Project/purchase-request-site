@@ -11,7 +11,14 @@ from google.auth.credentials import AnonymousCredentials
 from googleapiclient.errors import HttpError
 
 from src.db.models import Document
-from src.services.finance import DriveEntry, Finance, GoogleHttp, ReviewError, SheetRow
+from src.services.finance import (
+    FOLDER_MIME,
+    DriveEntry,
+    Finance,
+    GoogleHttp,
+    ReviewError,
+    SheetRow,
+)
 
 ROW = SheetRow(
     "id", "Test Responses", ["A", "B", "C", "D", "E", "F", "$123.00", "unique-url"]
@@ -99,6 +106,41 @@ def test_matching_drive_file_is_reusable_and_query_escaped(remote):
         r"name='O\'Brian\\receipt.xlsx' and "
         r"'folder\'id\\archive' in parents and trashed=false"
     ]
+
+
+def test_claim_folder_is_created_and_recovered_by_private_reference(remote):
+    client, send = remote
+    folder = DriveEntry("month", "Renée O'Neil - 2026-12-30", reference="claim-1")
+    metadata = {
+        "name": folder.name,
+        "parents": ["month"],
+        "mimeType": FOLDER_MIME,
+        "appProperties": {"reimbursement": "claim-1"},
+    }
+    saved = {**metadata, "id": "saved"}
+    send.return_value = reply(saved)
+    assert client.write(folder, None) == "saved"
+    assert json.loads(send.call_args.args[3]) == metadata
+    assert (
+        "appProperties" in parse_qs(urlsplit(send.call_args.args[1]).query)["fields"][0]
+    )
+
+    send.return_value = reply({"files": [saved]})
+    assert client.lookup(folder) == "saved"
+    query = parse_qs(urlsplit(send.call_args.args[1]).query)
+    assert query["q"] == [
+        "appProperties has { key='reimbursement' and value='claim-1' } "
+        "and 'month' in parents and trashed=false"
+    ]
+    assert "appProperties" in query["fields"][0]
+
+    # A same-day namesake must never receive another claim's documents.
+    other = DriveEntry("month", folder.name, reference="claim-2")
+    with pytest.raises(ReviewError, match="reimbursement mismatch"):
+        client.lookup(other)
+    send.return_value = reply({k: v for k, v in saved.items() if k != "appProperties"})
+    with pytest.raises(ReviewError, match="reimbursement mismatch"):
+        client.write(folder, None)
 
 
 def test_sheet_reconcile_matches_exact_row_by_h_and_leaves_finance_cells(remote):

@@ -221,7 +221,9 @@ def verify(ambiguous):
         state = remote()
         month, sub, *uploaded = state["files"]
         assert month["name"] == local.strftime("%B %Y")
-        assert sub["name"] == f"Reimbursement {ref}" and sub["parents"] == [month["id"]]
+        assert sub["name"] == f"Original - {local:%Y-%m-%d}"
+        assert sub["appProperties"] == {"reimbursement": ref}
+        assert sub["parents"] == [month["id"]]
         assert all(f["parents"] == [sub["id"]] for f in uploaded)
         assert sorted((f["name"], f["sha256Checksum"]) for f in uploaded) == sorted(
             (d.filename, d.sha256) for d in files if d.kind != "signature"

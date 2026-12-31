@@ -28,7 +28,8 @@ ROOT = {
 
 
 @pytest.mark.parametrize("selected", [EMAIL, "personal@example.org"])
-def test_local_consent_pins_account(tmp_path, monkeypatch, selected, capsys):
+@pytest.mark.parametrize("pick", [True, False])
+def test_local_consent_pins_account(tmp_path, monkeypatch, selected, capsys, pick):
     client = tmp_path / "client.json"
     client.write_text(json.dumps({"installed": {**CLIENT, "project_id": "club"}}))
     consent = Mock(
@@ -44,12 +45,24 @@ def test_local_consent_pins_account(tmp_path, monkeypatch, selected, capsys):
     monkeypatch.setattr(authorize_google, "build", Mock(return_value=api))
     with pytest.raises(SystemExit, match="different Google project"):
         authorize_google.authorize(client, "other", EMAIL)
+    with pytest.raises(SystemExit, match="only available for Drive"):
+        authorize_google.authorize(client, "club", EMAIL, "gmail", pick_folders=True)
     consent.assert_not_called()
     if selected == EMAIL:
-        assert authorize_google.authorize(client, "club", EMAIL) == GRANT
+        assert (
+            authorize_google.authorize(client, "club", EMAIL, pick_folders=pick)
+            == GRANT
+        )
     else:
         with pytest.raises(SystemExit, match="Wrong Google account"):
-            authorize_google.authorize(client, "club", EMAIL)
+            authorize_google.authorize(client, "club", EMAIL, pick_folders=pick)
+    if pick:
+        assert consent.call_args.kwargs["trigger_onepick"] == "true"
+        assert consent.call_args.kwargs["allow_folder_selection"] == "true"
+        assert consent.call_args.kwargs["allow_multiple"] == "true"
+        assert consent.call_args.kwargs["mimetypes"] == finance.FOLDER_MIME
+    else:
+        assert "trigger_onepick" not in consent.call_args.kwargs
     assert consent.call_args.kwargs["login_hint"] == EMAIL
     assert consent.call_args.kwargs["access_type"] == "offline"
     assert consent.call_args.kwargs["host"] == "127.0.0.1"

@@ -43,13 +43,25 @@ class Handler(BaseHTTPRequestHandler):
             assert available.wait(30)
         if path.path == "/drive/v3/files":
             query = parse_qs(path.query)["q"][0]
-            name, parent = re.findall("'([^']+)'", query)
+            *criteria, parent = re.findall("'([^']+)'", query)
+            if query.startswith("appProperties has"):
+                key, value = criteria
+                assert key == "reimbursement"
+            else:
+                (value,) = criteria
+                key = None
             self.respond(
                 {
                     "files": [
                         entry
                         for entry in state["files"]
-                        if entry["name"] == name and entry["parents"] == [parent]
+                        if entry["parents"] == [parent]
+                        and (
+                            entry.get("appProperties", {}).get(key)
+                            if key
+                            else entry["name"]
+                        )
+                        == value
                     ]
                 }
             )

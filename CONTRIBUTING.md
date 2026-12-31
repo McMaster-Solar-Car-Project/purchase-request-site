@@ -69,6 +69,9 @@ Set `SENTRY_DSN` to send account activity to Sentry. In **Explore → Logs**, fi
 `account_email:"member@example.com"` to see when that account logged in or successfully submitted a purchase request.
 The worker logs retries and `Delivery needs review` with a reference, attempt number
 and error class. With a DSN configured, these also appear in Sentry Logs.
+The separate Sentry uptime monitor checks `GET {PUBLIC_ORIGIN}/health` over HTTPS
+and expects `$.status` to equal `healthy`. Keep its URL in sync with the public
+port. The old HTTP listener redirects to sign-in.
 
 ### 4. Run the Application
 
@@ -91,7 +94,8 @@ Grant Firebase Authentication Admin, enable Sheets and Drive, and give the servi
 account edit access to the Finance spreadsheet. For a Shared Drive, grant access
 to the destination folder too and leave both Drive overrides empty.
 
-Firebase Hosting redirects `/` to the member sign-in page. Keep the Google verification
+The app release does not publish Firebase Hosting. The configuration in
+`firebase.json` redirects `/` to sign-in when published. Keep the Google verification
 file in `hosting/`. Use `https://solar-car-purchase-requests.web.app/about` as the
 Google OAuth application homepage and keep `/privacy` as its privacy policy.
 If the OAuth homepage still points to `/`, publish `/about` first with the old
@@ -111,9 +115,19 @@ uv run python -m ops.authorize_google --service drive --client /private/client.j
 
 Keep both files outside Git. Set `DRIVE_OAUTH_JSON` to the single-quoted, one-line
 output in the worker environment. Clear `DRIVE_SERVICE_ACCOUNT_JSON` (old uploader).
-Use an app-created folder owned by the club for `GOOGLE_DRIVE_FOLDER_ID`. The
-`drive.file` permission can hide earlier uploads. Drain pending work before switching
-folders. For revoked access, repeat consent with a fresh output path, replace the
+The worker writes month folders directly under `GOOGLE_DRIVE_FOLDER_ID`, for example
+`December 2026 / Alex Chen - 2026-12-30`. The name and Toronto date come from
+the accepted claim. Same-day names can repeat. Column H links to the exact folder,
+and private Drive metadata identifies it on retries.
+
+For an existing destination, enable the Google Picker API and add `--pick-folders`
+to the Drive command above. Select the parent and any existing month folders the
+worker will use. With `drive.file`, an unselected month can be invisible to the
+uploader. Before moving from **Website submissions**, verify access to
+**Purchase Requests and Expense Reports** and its existing month folders.
+Pause submissions and drain pending deliveries before changing the folder ID
+on the host. Recreate both app and worker so they use the same destination.
+For revoked access, repeat consent with a fresh output path, replace the
 grant, recreate the worker and reconcile unresolved writes before resuming delivery.
 
 To send password links from the club Gmail account, enable the Gmail API and
