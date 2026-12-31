@@ -82,7 +82,7 @@ def post():
             "draft_owner_id": "1",
             "draft_id": DRAFT_ID,
             "currency_3": "USD",
-            "total_cad_amount_3": "145.25",
+            "total_cad_amount_3": "145.245",
             "us_additional_fees_3": "2.01234567",
         }
         files = {"proof_of_payment_3": ("proof.pdf", b"%PDF-proof", "application/pdf")}
@@ -188,7 +188,8 @@ def verify(ambiguous):
             (1, 1, date(2024, 3, 10)),
             (2, 3, date(2024, 3, 10)),
         ]
-        assert invoices[1].paid_cad == Decimal("145.25")
+        assert invoices[1].paid_cad == Decimal("145.245")
+        assert [i.total_cad for i in invoices] == [Decimal("100.01"), Decimal("145.25")]
         assert invoices[1].us_additional_fees == Decimal("2.01234567")
         assert [i.unit_price for i in db.query(ReceiptItem)] == [
             Decimal("100.00500001")

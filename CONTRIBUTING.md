@@ -156,6 +156,16 @@ The operator CLI (`uv run python -m src.accounts`) still supports `lookup EMAIL`
 `disable ID` and `enable ID` from a trusted environment. To resume an interrupted
 CLI invitation, repeat `invite-new EMAIL` with the same address.
 
+### Reimbursement amounts
+
+Keep full decimal precision through item totals, discounts, tax and shipping.
+For USD receipts, use the actual CAD charge and keep the original charge for
+the exchange rate. Round each receipt's final CAD amount to cents, half up
+(`100.00499999` becomes `100.00` and `100.005` becomes `100.01`). Sum those
+amounts for the submission minimum, review, stored total and Finance outputs.
+Change `REVIEW_POLICY` when the calculation changes so saved drafts require
+a fresh review.
+
 ## Making Changes
 
 ### 1. Create a Feature Branch

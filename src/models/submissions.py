@@ -59,19 +59,21 @@ class Invoice(BaseModel):
 
     @property
     def subtotal_amount(self) -> Decimal:
-        """Sum in the invoice currency, rounding only after all items are added."""
-        subtotal = sum((item.total for item in self.items), start=Decimal(0))
-        return subtotal.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        """Keep fractional cents until all charges and discounts are included."""
+        return sum((item.total for item in self.items), start=Decimal(0))
 
     @property
     def total_cad_amount(self) -> Decimal:
-        if self.is_usd:
-            return self.paid_cad
+        """Round each receipt's payable amount once, before summing the claim."""
         total = (
-            self.subtotal_amount
-            - self.discount_amount
-            + self.hst_gst_amount
-            + self.shipping_amount
+            self.paid_cad
+            if self.is_usd
+            else (
+                self.subtotal_amount
+                - self.discount_amount
+                + self.hst_gst_amount
+                + self.shipping_amount
+            )
         )
         return max(Decimal(0), total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -93,6 +95,6 @@ class Invoice(BaseModel):
 
     @property
     def exchange_rate(self) -> Decimal:
-        if self.us_total <= 0 or self.total_cad_amount <= 0:
+        if self.us_total <= 0 or self.paid_cad <= 0:
             return Decimal(0)
-        return self.total_cad_amount / self.us_total
+        return self.paid_cad / self.us_total
