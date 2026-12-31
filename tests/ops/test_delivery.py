@@ -1,9 +1,12 @@
 """PostgreSQL acceptance races, fencing and ambiguous remote outcomes."""
 
+import hashlib
 import os
 from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from threading import Barrier
 from uuid import uuid4
 
@@ -13,10 +16,12 @@ from alembic.config import Config
 from openpyxl import load_workbook
 from sqlalchemy import event
 from sqlalchemy.orm import sessionmaker
+from starlette.datastructures import Headers, UploadFile
 
 from src.core.business_time import business_time
 from src.core.settings import get_settings
 from src.db.models import DeliveryStep, Reimbursement, User
+from src.models.drafts import DraftContents, FileSpec
 from src.services import delivery, drafts
 from src.services import submission_workflow as workflow
 from src.services.finance import SheetRow
@@ -322,24 +327,62 @@ def test_parallel_batches_cannot_both_create_month(queue):
 def test_only_one_writer_can_save_a_draft_revision(queue):
     from fastapi import HTTPException
 
-    from src.models.drafts import NewDraft
-
-    key = uuid4()
+    key = str(uuid4())
+    body = DraftContents(invoices=[])
     with queue() as session:
-        drafts.create(session, 1, NewDraft(id=key))
+        drafts.save(session, drafts.Write(1, key, 0, str(uuid4())), body)
     barrier = Barrier(2)
 
     def save(_):
         with queue() as session:
             barrier.wait(timeout=10)
             try:
-                draft = drafts.locked(session, 1, str(key), 1)
-                return drafts.save(session, draft)["revision"]
+                return drafts.save(
+                    session, drafts.Write(1, key, 1, str(uuid4())), body
+                )["revision"]
             except HTTPException as error:
                 return error.status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(save, range(2))) == [2, 409]
+
+
+def test_overlapping_upload_retries_publish_one_revision(queue, monkeypatch):
+    key, _ = reviewed(queue)
+    with queue() as session:
+        invoice_id = drafts.locked(session, 1, str(key), 2).invoices[0]["id"]
+    content = b"%PDF-replacement"
+    spec = FileSpec(
+        invoice_id=invoice_id,
+        kind="receipt",
+        size=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+    )
+    write = drafts.Write(1, str(key), 2, str(uuid4()))
+    stage = drafts.stage
+    barrier = Barrier(2)
+
+    @contextmanager
+    def simultaneous(*args):
+        with stage(*args) as document:
+            barrier.wait(timeout=10)
+            yield document
+
+    def upload(_):
+        file = UploadFile(
+            BytesIO(content),
+            filename="receipt.pdf",
+            headers=Headers({"content-type": "application/pdf"}),
+        )
+        with queue() as session:
+            return drafts.save(session, write, spec, file)
+
+    monkeypatch.setattr(drafts, "stage", simultaneous)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(upload, range(2))
+    assert first == second and first["revision"] == 3
+    assert len(first["attachments"]) == 1
+    assert first["attachments"][0]["sha256"] == spec.sha256
 
 
 def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch):
@@ -349,8 +392,10 @@ def test_revision_race_while_generating_reports(queue, tmp_path, monkeypatch):
     def concurrent_publish(*args):
         with queue() as session:
             draft = drafts.locked(session, 1, str(key), 2)
-            draft.invoices = [{**draft.invoices[0], "vendor_name": "New vendor"}]
-            drafts.save(session, draft)
+            body = DraftContents.model_validate(
+                {"invoices": [{**draft.invoices[0], "vendor_name": "New vendor"}]}
+            )
+            drafts.save(session, drafts.Write(1, str(key), 2, str(uuid4())), body)
         publish(*args)
 
     monkeypatch.setattr(workflow, "_close_review", concurrent_publish)

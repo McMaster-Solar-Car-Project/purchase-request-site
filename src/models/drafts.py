@@ -49,16 +49,18 @@ class Purchase(Fields):
         return self
 
 
-class FileSpec(Fields):
+class Attachment(Fields):
     invoice_id: UUID
     kind: Evidence
+
+
+class FileSpec(Attachment):
     size: int = Field(gt=0)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class NewDraft(Fields):
-    id: UUID
-    invoices: list[Purchase] = Field(default_factory=list, max_length=MAX_FORMS)
+class DraftContents(Fields):
+    invoices: list[Purchase] = Field(max_length=MAX_FORMS)
 
     @model_validator(mode="after")
     def distinct_invoices(self):
@@ -199,6 +201,9 @@ def _assess(draft: ClaimDraft | None) -> tuple[dict, list[Invoice]]:
     return {
         "id": draft.id if draft else None,
         "revision": draft.revision if draft else 0,
+        "last_operation_id": draft.last_write["id"]
+        if draft and draft.last_write
+        else None,
         "invoices": draft.invoices if draft else [],
         "attachments": draft.attachments if draft else [],
         "previews": previews,
@@ -215,7 +220,7 @@ def snapshot(draft: ClaimDraft | None) -> dict:
 
 def validated_claim(draft: ClaimDraft) -> tuple[dict, list[Invoice]]:
     """Return only complete invoices, in the same order used for the preview."""
-    NewDraft.model_validate({"id": draft.id, "invoices": draft.invoices})
+    DraftContents.model_validate({"invoices": draft.invoices})
     summary, invoices = _assess(draft)
     if not summary["ready"]:
         raise SubmissionError(

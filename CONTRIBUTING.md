@@ -180,15 +180,27 @@ these commands.
 
 ### Drafts and reimbursement amounts
 
-The dashboard saves incomplete purchases under `/api/drafts`. If a reply is
-lost, Retry checks the signed-in member's saved revision before resending
-the edit. A matching change confirms the save. A different edit requires
-the member to check the saved version. Keep the tab open until the save
-is confirmed.
+Read the member's draft with `GET /api/drafts/current`. Save the full ordered
+list of receipts and items with `PUT /api/drafts/{id}` and a JSON body of
+`{"invoices": [...]}`. Use a new draft UUID and `If-Match: 0` for the first
+save. After that, send the saved revision in `If-Match`. Use `DELETE` on the
+same URL to discard the draft.
+
+Upload or remove individual files with `PUT` or `DELETE` at
+`/api/drafts/{id}/invoices/{invoice_id}/attachments/{kind}`. The server keeps
+attachments with their receipt IDs across edits and drops them when the
+receipt is removed. Only uploads use multipart requests.
+
+Send a fresh UUID in `Idempotency-Key` for each `PUT` or `DELETE`. Keep the
+same key, revision and body when retrying a lost reply. The server remembers
+the latest write on each draft. The browser can confirm a save by checking
+`last_operation_id` on the next revision without resending the upload.
+If another edit won, keep the tab open and check the saved version before
+discarding any unsaved text.
 
 Use `validated_claim` in `src/models/drafts.py` for review and submission.
 It returns the invoices in receipt order using the same calculations as the
-draft preview. Only file uploads use multipart requests in this flow.
+draft preview.
 Submit the reviewed revision and token to `/api/drafts/{id}/submit`. Repeating
 that request returns the original reference.
 

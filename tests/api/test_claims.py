@@ -26,7 +26,7 @@ from src.services.submission_workflow import (
     accept_submission,
     batch_folder,
 )
-from tests.claim_client import BASE, headers
+from tests.claim_client import BASE, headers, save_draft
 
 CURRENT = BASE + "/current"
 FILE = b"%PDF-synthetic"
@@ -66,17 +66,25 @@ def purchase(price="120"):
 
 
 def create(client, invoice=None):
-    body = {"id": uid(), "invoices": [invoice or purchase()]}
-    response = client.post(BASE, json=body, headers=headers())
+    invoice = invoice or purchase()
+    key = BASE + "/" + uid()
+    response = save_draft(client, key, 0, invoice)
     assert response.status_code == 200, response.text
-    key = BASE + "/" + body["id"]
-    return key, key + "/invoices/" + body["invoices"][0]["id"]
+    return key, key + "/invoices/" + invoice["id"]
 
 
-def upload(client, path, revision=1, content=FILE, expected=None, kind="receipt"):
+def upload(
+    client,
+    path,
+    revision=1,
+    content=FILE,
+    expected=None,
+    kind="receipt",
+    operation_id=None,
+):
     return client.put(
         path + "/attachments/" + kind,
-        headers=headers(revision),
+        headers=headers(revision, operation_id),
         data={
             "size": str(len(content)),
             "sha256": hashlib.sha256(expected or content).hexdigest(),
@@ -87,7 +95,7 @@ def upload(client, path, revision=1, content=FILE, expected=None, kind="receipt"
 
 def test_revision_csrf_stale_and_item_lifecycle(signed_in_client):
     client = signed_in_client
-    assert client.post(BASE, json={"id": uid()}).status_code == 403
+    assert client.put(f"{BASE}/{uid()}", json={"invoices": []}).status_code == 403
     key, path = create(client, {"id": uid(), "items": [{"id": uid()}]})
     snapshot = client.get(CURRENT).json()
     assert snapshot["revision"] == 1 and not snapshot["ready"]
@@ -95,18 +103,87 @@ def test_revision_csrf_stale_and_item_lifecycle(signed_in_client):
     assert client.delete(key, headers={"X-CSRF-Token": "test-csrf"}).status_code == 428
     assert client.delete(key, headers={"If-Match": "1"}).status_code == 403
     item = {"id": uid(), "price": "1.200025e2"}
-    items = path + "/items"
-    assert client.post(items, json=item, headers=headers()).json()["revision"] == 2
-    assert client.delete(path, headers=headers()).status_code == 409
-    url = items + "/" + item["id"]
+    receipt = snapshot["invoices"][0]
+    items = receipt["items"]
+    items.append(item)
+    assert save_draft(client, key, 1, receipt).json()["revision"] == 2
+    assert save_draft(client, key, 1).status_code == 409
     item.update(quantity="2.0")
-    assert client.put(url, json=item, headers=headers(2)).json()["revision"] == 3
-    assert client.delete(url, headers=headers(3)).json()["revision"] == 4
-    row = snapshot["invoices"][0]["items"][0]["id"]
-    assert client.delete(items + "/" + row, headers=headers(4)).status_code == 422
+    assert save_draft(client, key, 2, receipt).json()["revision"] == 3
+    items.pop()
+    assert save_draft(client, key, 3, receipt).json()["revision"] == 4
+    items.clear()
+    assert save_draft(client, key, 4, receipt).status_code == 422
     assert client.delete(key, headers=headers(4)).status_code == 200
     assert client.get(CURRENT).json()["id"] is None
     assert client.delete(key, headers=headers(4)).status_code == 409
+
+
+def test_only_the_latest_exact_write_can_be_replayed(signed_in_client):
+    client = signed_in_client
+    key = f"{BASE}/{uid()}"
+    receipt = purchase()
+    first, edit = uid(), uid()
+    created = save_draft(client, key, 0, receipt, operation_id=first).json()
+    assert created["last_operation_id"] == first
+    assert save_draft(client, key, 0, receipt, operation_id=first).json() == created
+    assert save_draft(client, key, 0, receipt).status_code == 409
+    changed = receipt | {"vendor_name": "New shop"}
+    assert save_draft(client, key, 0, changed, operation_id=first).status_code == 409
+    updated = save_draft(client, key, 1, changed, operation_id=edit).json()
+    assert updated["revision"] == 2
+    assert save_draft(client, key, 1, changed, operation_id=edit).json() == updated
+    assert save_draft(client, key, 0, receipt, operation_id=first).status_code == 409
+    assert save_draft(client, key, 2, changed, operation_id=edit).status_code == 409
+    assert client.get(CURRENT).json()["last_operation_id"] == edit
+    discard = headers(2)
+    assert client.delete(key, headers=discard).json()["id"] is None
+    assert client.delete(key, headers=discard).json()["id"] is None
+    assert save_draft(client, key, 0, receipt).status_code == 409
+    create(client)
+    assert client.delete(key, headers=discard).status_code == 409
+
+
+def test_replacing_receipts_preserves_only_their_own_saved_files(signed_in_client):
+    client = signed_in_client
+    one, two = purchase(), purchase()
+    key, path = create(client, one)
+    assert save_draft(client, key, 1, one, two).status_code == 200
+    op = uid()
+    saved = upload(client, path, 2, operation_id=op).json()
+    assert upload(client, path, 2, operation_id=op).json() == saved
+    assert upload(client, path, 2, b"%PDF-other", operation_id=op).status_code == 409
+    second = key + "/invoices/" + two["id"]
+    uploaded = upload(client, second, 3).json()
+    files = uploaded["attachments"]
+    assert len(files) == 2
+    assert save_draft(client, key, 4, two, one).json()["attachments"] == files
+    assert save_draft(client, key, 5, two).json()["attachments"] == files[1:]
+    assert client.get(key + "/files/" + files[0]["id"]).status_code == 404
+    assert save_draft(client, key, 6, one, two).json()["attachments"] == files[1:]
+    remove = headers(7)
+    for _ in range(2):
+        result = client.delete(second + "/attachments/receipt", headers=remove).json()
+        assert result["revision"] == 8 and not result["attachments"]
+
+
+def test_replace_requires_explicit_valid_receipts_and_server_owned_files(
+    signed_in_client,
+):
+    client = signed_in_client
+    first = purchase()
+    key, path = create(client, first)
+    saved = upload(client, path).json()
+    row = first["items"][0]
+    for payload in (
+        {},
+        {"invoices": [first, first]},
+        {"invoices": [first | {"items": [row, row]}]},
+        {"invoices": [], "attachments": saved["attachments"]},
+    ):
+        assert client.put(key, json=payload, headers=headers(2)).status_code == 422
+    assert client.get(CURRENT).json()["attachments"] == saved["attachments"]
+    assert save_draft(client, key, 2).json()["attachments"] == []
 
 
 def test_upload_integrity_replace_limits_and_sweep(site, signed_in_client, monkeypatch):
@@ -178,7 +255,7 @@ def test_cad_claim_excludes_retained_usd_proof(site, signed_in_client):
     upload(client, path)
     state = upload(client, path, 2, kind="proof").json()
     cad = state["invoices"][0] | {"currency": "CAD"}
-    assert client.put(path, json=cad, headers=headers(3)).status_code == 200
+    assert save_draft(client, key, 3, cad).status_code == 200
     review = client.post(key + "/review", headers=headers(4)).json()
     assert review["total"] == "120.00"
     response = client.post(
@@ -202,13 +279,9 @@ def test_owner_isolation_on_every_draft_path(site, signed_in_client):
     assert client.get(key + "/files/" + file).status_code == 404
     assert upload(client, path, 2).status_code == 404
     for verb, endpoint, payload in [
-        ("POST", key + "/invoices", purchase()),
+        ("PUT", key, {"invoices": [other]}),
         ("DELETE", key, None),
-        ("PUT", path, other),
-        ("DELETE", path, None),
         ("DELETE", path + "/attachments/receipt", None),
-        ("POST", path + "/items", {"id": uid()}),
-        ("DELETE", path + "/items/" + other["items"][0]["id"], None),
         ("POST", key + "/review", None),
         ("POST", key + "/submit", {"token": token}),
     ]:
@@ -232,9 +305,7 @@ def test_review_rechecks_revision_profile_and_immutable_files(
     original = first["invoices"][0]
     original["items"][0].update(quantity="2.0", price="1.200025e2")
     original["discount_amount"] = "1e1"
-    assert (
-        client.put(path, json=original, headers=headers(2)).json()["total"] == "230.01"
-    )
+    assert save_draft(client, key, 2, original).json()["total"] == "230.01"
 
     def send(body, rev=3):
         return client.post(
@@ -286,8 +357,12 @@ def test_review_rechecks_revision_profile_and_immutable_files(
     assert "Report pending" in client.get("/submissions").text
     with sessions.begin() as db:
         db.query(Reimbursement).one().status = "needs_review"
-    assert "Needs review" in client.get("/submissions").text
-    assert client.get(report).status_code == 503
+    history = client.get("/submissions").text
+    assert "Needs review" in history and "Do not resubmit" in history
+    assert "reference" not in history.lower()
+    unavailable = client.get(report)
+    assert unavailable.status_code == 503
+    assert "reference" not in unavailable.text.lower()
 
 
 def test_payable_rounds_each_receipt_once_across_outputs(site, signed_in_client):
@@ -302,9 +377,7 @@ def test_payable_rounds_each_receipt_once_across_outputs(site, signed_in_client)
     }
     key, path = create(client, cad)
     assert upload(client, path).status_code == 200
-    assert (
-        client.post(key + "/invoices", json=usd, headers=headers(2)).status_code == 200
-    )
+    assert save_draft(client, key, 2, cad, usd).status_code == 200
     foreign = key + "/invoices/" + usd["id"]
     assert upload(client, foreign, 3).status_code == 200
     saved = upload(client, foreign, 4, kind="proof").json()
@@ -365,22 +438,12 @@ def test_configured_minimum_and_review_limits(signed_in_client, monkeypatch):
     assert snapshot["total"] == "200.00"
     assert snapshot["remaining"] == "100.00"
     assert client.post(key + "/review", headers=headers(2)).status_code == 422
-    assert (
-        client.post(path + "/items", json={"id": uid()}, headers=headers(2)).status_code
-        == 422
-    )
-    for i in range(1, MAX_FORMS):
-        response = client.post(
-            key + "/invoices", json=purchase(), headers=headers(i + 1)
-        )
-        assert response.status_code == 200
+    too_many_items = invoice | {"items": [*invoice["items"], {"id": uid()}]}
+    assert save_draft(client, key, 2, too_many_items).status_code == 422
+    full = [invoice, *(purchase() for _ in range(MAX_FORMS - 1))]
+    assert save_draft(client, key, 2, *full).status_code == 200
+    assert save_draft(client, key, 3, *full, purchase()).status_code == 422
     assert len(client.get(CURRENT).json()["invoices"]) == MAX_FORMS
-    assert (
-        client.post(
-            key + "/invoices", json=purchase(), headers=headers(MAX_FORMS + 1)
-        ).status_code
-        == 422
-    )
     assert not client.get(CURRENT).json()["ready"]
 
 

@@ -12,15 +12,13 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from src.core.logging_utils import PURCHASE_REQUEST_SUBMITTED, log_user_activity
-from src.core.settings import MAX_FORMS
 from src.db.models import ClaimDraft, User
 from src.db.schema import get_db
 from src.models.drafts import (
+    Attachment,
+    DraftContents,
     Evidence,
     FileSpec,
-    Item,
-    NewDraft,
-    Purchase,
     Review,
     snapshot,
     validated_claim,
@@ -54,13 +52,16 @@ def revision(if_match: Annotated[str | None, Header()] = None) -> int:
 Version = Annotated[int, Depends(revision)]
 
 
-def editable(
-    draft_id: UUID, db: Database, member: Member, version: Version
-) -> ClaimDraft:
-    return drafts.locked(db, member.id, str(draft_id), version)
+def write(
+    draft_id: UUID,
+    member: Member,
+    version: Version,
+    idempotency_key: Annotated[UUID, Header()],
+) -> drafts.Write:
+    return drafts.Write(member.id, str(draft_id), version, str(idempotency_key))
 
 
-Editable = Annotated[ClaimDraft, Depends(editable)]
+Edit = Annotated[drafts.Write, Depends(write)]
 
 
 @router.get("/current")
@@ -72,92 +73,23 @@ def current(request: Request, db: Database, member: Member):
     }
 
 
-@router.post("")
-def create(body: NewDraft, db: Database, member: Member):
-    return drafts.create(db, member.id, body)
+@router.put("/{draft_id}")
+def save(body: DraftContents, db: Database, edit: Edit):
+    return drafts.save(db, edit, body)
 
 
 @router.delete("/{draft_id}")
-def discard(db: Database, draft: Editable):
-    drafts.close(draft)
-    return drafts.save(db, draft)
-
-
-@router.post("/{draft_id}/invoices")
-def add_invoice(body: Purchase, db: Database, draft: Editable):
-    if len(draft.invoices) >= MAX_FORMS or any(
-        p["id"] == str(body.id) for p in draft.invoices
-    ):
-        raise HTTPException(422, f"Use up to {MAX_FORMS} distinct receipts.")
-    draft.invoices = [*draft.invoices, body.model_dump(mode="json")]
-    return drafts.save(db, draft)
-
-
-def replace(draft: ClaimDraft, invoice_id: UUID, new: dict) -> None:
-    key = str(invoice_id)
-    drafts.find(draft.invoices, key)
-    if new["id"] != key:
-        raise HTTPException(422, "The purchase ID cannot change.")
-    draft.invoices = [new if p["id"] == key else p for p in draft.invoices]
-
-
-@router.put("/{draft_id}/invoices/{invoice_id}")
-def edit_invoice(invoice_id: UUID, body: Purchase, db: Database, draft: Editable):
-    replace(draft, invoice_id, body.model_dump(mode="json"))
-    return drafts.save(db, draft)
-
-
-@router.delete("/{draft_id}/invoices/{invoice_id}")
-def remove_invoice(invoice_id: UUID, db: Database, draft: Editable):
-    key = str(invoice_id)
-    drafts.find(draft.invoices, key)
-    draft.invoices = [p for p in draft.invoices if p["id"] != key]
-    draft.attachments = drafts.without_attachment(draft, key)
-    return drafts.save(db, draft)
-
-
-@router.post("/{draft_id}/invoices/{invoice_id}/items")
-@router.put("/{draft_id}/invoices/{invoice_id}/items/{item_id}")
-@router.delete("/{draft_id}/invoices/{invoice_id}/items/{item_id}")
-def item(
-    request: Request,
-    invoice_id: UUID,
-    db: Database,
-    draft: Editable,
-    body: Item | None = None,
-    item_id: UUID | None = None,
-):
-    purchase = drafts.find(draft.invoices, str(invoice_id))
-    rows = purchase["items"].copy()
-    if request.method == "POST":
-        if not body:
-            raise HTTPException(422, "Provide the new item.")
-        rows.append(body.model_dump(mode="json"))
-    else:
-        index = rows.index(drafts.find(rows, str(item_id)))
-        if request.method == "DELETE":
-            rows.pop(index)
-        elif body and body.id == item_id:
-            rows[index] = body.model_dump(mode="json")
-        else:
-            raise HTTPException(422, "The item ID cannot change.")
-    try:
-        updated = Purchase.model_validate({**purchase, "items": rows})
-    except ValidationError as exc:
-        raise HTTPException(422, "Check the item count and IDs.") from exc
-    replace(draft, invoice_id, updated.model_dump(mode="json"))
-    return drafts.save(db, draft)
+def discard(db: Database, edit: Edit):
+    return drafts.save(db, edit, None)
 
 
 @router.put("/{draft_id}/invoices/{invoice_id}/attachments/{kind}")
 async def upload(
     request: Request,
-    draft_id: UUID,
     invoice_id: UUID,
     kind: Evidence,
     db: Database,
-    member: Member,
-    version: Version,
+    edit: Edit,
 ):
     async with request.form(max_files=1, max_fields=2) as form:
         file = form.get("file")
@@ -172,9 +104,7 @@ async def upload(
                     "sha256": form.get("sha256"),
                 }
             )
-            return await run_in_threadpool(
-                drafts.upload_file, db, member.id, str(draft_id), version, spec, file
-            )
+            return await run_in_threadpool(drafts.save, db, edit, spec, file)
         except ValidationError as exc:
             raise HTTPException(
                 422, "Missing or invalid file size or checksum."
@@ -191,12 +121,8 @@ async def upload(
 
 
 @router.delete("/{draft_id}/invoices/{invoice_id}/attachments/{kind}")
-def remove_attachment(invoice_id: UUID, kind: Evidence, db: Database, draft: Editable):
-    remaining = drafts.without_attachment(draft, str(invoice_id), kind)
-    if len(remaining) == len(draft.attachments):
-        raise HTTPException(404, "File not found.")
-    draft.attachments = remaining
-    return drafts.save(db, draft)
+def remove_attachment(invoice_id: UUID, kind: Evidence, db: Database, edit: Edit):
+    return drafts.save(db, edit, Attachment(invoice_id=invoice_id, kind=kind))
 
 
 @router.get("/{draft_id}/files/{file_id}")
@@ -218,7 +144,8 @@ def download(draft_id: UUID, file_id: UUID, db: Database, member: Member):
 
 
 @router.post("/{draft_id}/review")
-def review(db: Database, draft: Editable):
+def review(draft_id: UUID, db: Database, member: Member, version: Version):
+    draft = drafts.locked(db, member.id, str(draft_id), version)
     user = db.get_one(User, draft.user_id)
     if not is_user_profile_complete(user):
         raise HTTPException(422, "Complete your profile before submitting.")

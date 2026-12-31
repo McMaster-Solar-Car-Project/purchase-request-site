@@ -8,7 +8,15 @@ from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM
 from src.db.models import Document, Receipt, ReceiptItem, Reimbursement
 from src.db.schema import DraftSubmission, User
 from src.routers import drafts
-from tests.claim_client import BASE, headers, invoice, item, review_draft, submit_review
+from tests.claim_client import (
+    BASE,
+    headers,
+    invoice,
+    item,
+    review_draft,
+    save_draft,
+    submit_review,
+)
 
 
 def test_dashboard_uses_versioned_assets_instead_of_cached_legacy_urls(site):
@@ -59,9 +67,7 @@ def test_existing_submission_protects_draft_id(site, signed_in_client, status):
     for age in [0] if status == "rejected" else [0, 16]:
         key = str(uuid4())
         legacy(sessions, key, status, age)
-        response = client.post(
-            BASE, json={"id": key, "invoices": [invoice()]}, headers=headers(0)
-        )
+        response = save_draft(client, f"{BASE}/{key}", 0, invoice())
         assert response.status_code == (200 if status == "rejected" else 409)
         with sessions() as db:
             assert db.query(Reimbursement).count() == 0
@@ -81,11 +87,8 @@ def test_correct_then_retry_after_profile_change_and_conflicting_reuse(
     purchase = invoice(items=[item(price="1")])
     assert review_draft(client, purchase, key=key).status_code == 422
     path = f"{BASE}/{key}"
-    invoice_path = f"{path}/invoices/{purchase['id']}"
     purchase["items"][0]["price"] = "120"
-    assert (
-        client.put(invoice_path, json=purchase, headers=headers(2)).status_code == 200
-    )
+    assert save_draft(client, path, 2, purchase).status_code == 200
     review = client.post(path + "/review", headers=headers(3)).json()
     first = submit_review(client, review)
     ref = first.json()["reference"]
@@ -99,8 +102,11 @@ def test_correct_then_retry_after_profile_change_and_conflicting_reuse(
     assert submit_review(client, review | {"revision": 4}).status_code == 409
     location = f"/success?submission_id={key}"
     page = client.get(location)
-    assert ref in page.text and "Received" in page.text
     url = f"/submissions/{ref}/report"
+    assert url in page.text and "Received" in page.text
+    for html in (page.text, client.get("/submissions").text):
+        assert "reference" not in html.lower()
+        assert ref not in html.replace(url, "")
     assert client.get(url).content.startswith(b"PK")
     with sessions() as db:
         assert db.query(Reimbursement).one().profile["name"] == "User 1"
@@ -115,11 +121,17 @@ def test_correct_then_retry_after_profile_change_and_conflicting_reuse(
 
 
 @pytest.mark.parametrize("key", ["", "wrong", None])
-def test_no_untracked_post(signed_in_client, key):
-    body = {"invoices": [invoice()]}
-    if key is not None:
-        body["id"] = key
-    assert signed_in_client.post(BASE, json=body, headers=headers(0)).status_code == 422
+def test_no_untracked_save(signed_in_client, key):
+    request_headers = headers(0)
+    if key is None:
+        del request_headers["Idempotency-Key"]
+    else:
+        request_headers["Idempotency-Key"] = key
+    result = signed_in_client.put(
+        f"{BASE}/{uuid4()}", json={"invoices": [invoice()]}, headers=request_headers
+    )
+    assert result.status_code == 422
+    assert signed_in_client.get(BASE + "/current").json()["id"] is None
 
 
 def test_full_size_batch_accepts_all_receipts_and_proofs(site, signed_in_client):

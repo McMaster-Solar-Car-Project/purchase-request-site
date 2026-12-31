@@ -74,13 +74,13 @@ def prepare(http):
     )
     base = ORIGIN + "/api/drafts"
     key = base + "/" + DRAFT_ID
-    result = http.post(
-        base, json={"id": DRAFT_ID, "invoices": [local, unused, foreign]}, timeout=5
-    )
+    http.headers.update({"If-Match": "0", "Idempotency-Key": str(uuid4())})
+    result = http.put(key, json={"invoices": [local, unused, foreign]}, timeout=5)
     result.raise_for_status()
     http.headers["If-Match"] = str(result.json()["revision"])
     # Remove slot 2. The remaining receipts must be numbered 1 and 2 everywhere.
-    result = http.delete(key + "/invoices/" + unused["id"], timeout=5)
+    http.headers["Idempotency-Key"] = str(uuid4())
+    result = http.put(key, json={"invoices": [local, foreign]}, timeout=5)
     result.raise_for_status()
     for invoice, kind, content in (
         (local, "receipt", b"%PDF-1"),
@@ -88,6 +88,7 @@ def prepare(http):
         (foreign, "proof", b"%PDF-proof"),
     ):
         http.headers["If-Match"] = str(result.json()["revision"])
+        http.headers["Idempotency-Key"] = str(uuid4())
         result = http.put(
             f"{key}/invoices/{invoice['id']}/attachments/{kind}",
             files={"file": (kind + ".pdf", content, "application/pdf")},
@@ -140,7 +141,10 @@ def post(*, replay=False):
         reply.raise_for_status()
         ref = reply.json()["reference"]
         page = http.get(f"{ORIGIN}/success?submission_id={DRAFT_ID}", timeout=4)
-        assert ref in page.text
+        assert (
+            "Claim submitted" in page.text and f"/submissions/{ref}/report" in page.text
+        )
+        assert "reference" not in page.text.lower()
         print(
             f"Confirmed {ref} in {time.monotonic() - start:.3f}s including confirmation GET"
         )

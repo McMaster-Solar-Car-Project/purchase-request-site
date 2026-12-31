@@ -13,6 +13,7 @@ import pytest
 from openpyxl import load_workbook
 
 playwright = pytest.importorskip("playwright.sync_api")
+DRAFT_WRITE = re.compile(r"/api/drafts/[a-f0-9-]{36}$")
 SEED = """
 import os
 from base64 import b64decode
@@ -410,7 +411,8 @@ def submit(page):
     page.wait_for_url("**/success?submission_id=*")
     assert page.get_by_role("heading", name=amount).is_visible()
     assert page.get_by_text("Queued for delivery to Finance").is_visible()
-    return page.locator(".reference span").inner_text()
+    assert "reference" not in page.locator("main").inner_text().lower()
+    return page.get_by_role("link", name="Download report").get_attribute("href")
 
 
 @pytest.fixture(scope="module")
@@ -462,7 +464,12 @@ def test_stale_tab_review_and_previous_report(
     )
     assert (
         other_member.request.delete(
-            url, headers={"If-Match": str(state["revision"]), "X-CSRF-Token": csrf}
+            url,
+            headers={
+                "If-Match": str(state["revision"]),
+                "X-CSRF-Token": csrf,
+                "Idempotency-Key": str(uuid4()),
+            },
         ).status
         == 404
     )
@@ -499,7 +506,7 @@ def test_stale_tab_review_and_previous_report(
     attach(second, "proof", "charge.pdf")
     saved(laptop)
     assert laptop.locator("#total").inner_text() == "180.26"
-    ref = submit(laptop)
+    report = submit(laptop)
     laptop.get_by_role("button", name="Sign out").click()
     laptop.wait_for_url("**/login")
     login(laptop, app_origin, 1)
@@ -508,11 +515,14 @@ def test_stale_tab_review_and_previous_report(
     details(card, "Later shop", "120")
     attach(card)
     other = submit(laptop)
-    assert ref != other
+    assert report and other and report != other
     laptop.get_by_role("link", name="Claim history").click()
     rows = laptop.locator(".history-row")
     assert rows.count() == 2
-    row = rows.filter(has_text=ref)
+    assert "reference" not in laptop.locator("main").inner_text().lower()
+    row = rows.filter(has_text="$180.26 CAD")
+    assert row.locator("a").get_attribute("href") == report
+    assert "reference" not in row.locator("a").get_attribute("aria-label").lower()
     assert "180.26" in row.inner_text() and "Queued" in row.inner_text()
     with laptop.expect_download() as download:
         row.locator("a").click()
@@ -525,8 +535,8 @@ def test_stale_tab_review_and_previous_report(
     workbook.close()
     outsider = other_member
     outsider.goto(app_origin + "/submissions")
-    assert ref not in outsider.content()
-    assert outsider.request.get(f"{app_origin}/submissions/{ref}/report").status == 404
+    assert report not in outsider.content()
+    assert outsider.request.get(app_origin + report).status == 404
     for page in (phone, laptop):
         page.context.close()
 
@@ -556,10 +566,10 @@ def test_committed_draft_writes_with_lost_responses(browser, app_origin):
         return before
 
     try:
-        confirm("**/api/drafts", page.locator("#add").click)
+        confirm(DRAFT_WRITE, page.locator("#add").click)
         card = receipt(page, 1)
         vendor = card.locator("[data-field=vendor_name]")
-        draft = confirm("**/invoices/*", lambda: vendor.fill("New vendor"))
+        draft = confirm(DRAFT_WRITE, lambda: vendor.fill("New vendor"))
         assert draft["invoices"][0]["vendor_name"] == "New vendor"
         draft = confirm("**/attachments/receipt", lambda: select_file(card))
         assert card.locator(".saved-file a").first.inner_text() == "photo.pdf"
@@ -574,15 +584,22 @@ def test_committed_draft_writes_with_lost_responses(browser, app_origin):
             card.locator("[data-action=remove-file]").first.click,
         )
         assert not card.locator(".saved-file a").first.is_visible()
-        confirm("**/items", card.locator("[data-action=add-line]").click)
+        confirm(DRAFT_WRITE, card.locator("[data-action=add-line]").click)
         assert card.locator(".purchase-line").count() == 2
         page.once("dialog", lambda dialog: dialog.accept())
-        confirm("**/items/*", card.locator("[data-action=remove-line]").last.click)
+        confirm(DRAFT_WRITE, card.locator("[data-action=remove-line]").last.click)
         assert card.locator(".purchase-line").count() == 1
-        confirm("**/invoices", page.locator("#add").click)
+        confirm(DRAFT_WRITE, page.locator("#add").click)
         page.once("dialog", lambda dialog: dialog.accept())
-        confirm("**/invoices/*", receipt(page, 2).locator("[data-action=remove]").click)
+        confirm(DRAFT_WRITE, receipt(page, 2).locator("[data-action=remove]").click)
         assert page.locator(".purchase").count() == 1
+        page.route(DRAFT_WRITE, lose, times=1)
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#discard").click()
+        page.locator("#retry").click()
+        page.locator("#empty").wait_for()
+        ready(page)
+        assert page.request.get(current).json()["id"] is None
     finally:
         page.context.close()
 
@@ -600,7 +617,7 @@ def test_lost_response_keeps_new_typing_and_detects_a_real_conflict(
             vendor.fill("Newer edit")
             route.abort()
 
-        page.route("**/invoices/*", lose, times=1)
+        page.route(DRAFT_WRITE, lose, times=1)
         vendor.fill("First edit")
         page.locator("#retry").click()
         saved(page)
@@ -608,7 +625,7 @@ def test_lost_response_keeps_new_typing_and_detects_a_real_conflict(
         draft = page.request.get(current).json()
         assert draft["invoices"][0]["vendor_name"] == "Newer edit"
         assert draft["revision"] == 3
-        page.route("**/invoices/*", lambda route: route.abort(), times=1)
+        page.route(DRAFT_WRITE, lambda route: route.abort(), times=1)
         vendor.fill("Unsaved here")
         page.locator("#retry").wait_for()
         other = device(browser, app_origin, 8)
@@ -655,7 +672,7 @@ def test_lost_responses_and_upload_recovery(browser, app_origin):
     page.locator(".saved-file a").first.wait_for(state="hidden")
     ready(page)
     page.route(
-        "**/invoices/*",
+        DRAFT_WRITE,
         lambda route: route.fulfill(status=401, json={"detail": "login_required"}),
         times=1,
     )
@@ -683,7 +700,7 @@ def test_lost_responses_and_upload_recovery(browser, app_origin):
     card.locator("[data-action=remove-line]").last.press("Enter")
     page.wait_for_function("document.querySelectorAll('.purchase-line').length===1")
     ready(page)
-    page.route("**/invoices/*", lambda route: route.fulfill(status=503), times=1)
+    page.route(DRAFT_WRITE, lambda route: route.fulfill(status=503), times=1)
     details(card, "Final shop", "124")
     page.locator("#retry").click()
     saved(page)

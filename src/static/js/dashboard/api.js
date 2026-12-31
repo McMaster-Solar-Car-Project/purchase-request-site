@@ -1,8 +1,9 @@
 const owner = document.querySelector("#claims").dataset.owner;
 let csrf;
 
-export async function request(path = "/current", method = "GET", body, revision) {
+export async function request(path = "/current", method = "GET", body, revision, operationId) {
     const headers = { Accept: "application/json" };
+    if (operationId) headers["Idempotency-Key"] = operationId;
     if (csrf) headers["X-CSRF-Token"] = csrf;
     if (revision !== undefined) headers["If-Match"] = `"${revision}"`;
     if (body && !(body instanceof FormData)) {
@@ -26,37 +27,28 @@ export async function request(path = "/current", method = "GET", body, revision)
     return result;
 }
 
-// Keep one operation across retries, including its original IDs and file bytes.
-// Only the immediate successor can confirm it. Never rebase onto another edit.
-export function mutation(path, method, body, matches) {
+// Capture the revision and payload once, even if the member keeps typing.
+export function mutation(draft, path, method, body) {
+    const id = draft.id ?? crypto.randomUUID();
+    const operationId = crypto.randomUUID();
     let attempted = false;
-    return async draft => {
-        const confirmed = async () => {
+    return async () => {
+        if (attempted && (path || method === "PUT")) {
+            // Confirm a committed save without retransmitting the file or form.
             const saved = await request();
-            if (saved.id === draft.id && saved.revision === draft.revision) return null;
-            if (!draft.id && saved.id === body.id && saved.revision === 1) return saved;
-            if (path === "" && method === "DELETE" && !saved.id) return saved;
-            if (path && draft.id && saved.id === draft.id && saved.revision === draft.revision + 1
-                && matches(saved, draft)) return saved;
-            throw Object.assign(new Error("This draft changed."), { status: 409 });
-        };
-        const retry = attempted;
-        if (retry) {
-            const saved = await confirmed();
-            if (saved) return saved;
+            if (saved.id === id && saved.revision === draft.revision + 1
+                && saved.last_operation_id === operationId) return saved;
+            if (saved.id !== draft.id || saved.revision !== draft.revision) {
+                throw Object.assign(new Error("This draft changed."), { status: 409 });
+            }
         }
         attempted = true;
-        try {
-            return await request(draft.id ? `/${draft.id}${path}` : "", method, body, draft.revision);
-        } catch (error) {
-            // The first request could have committed between the GET and retry.
-            if (retry && error.status === 409) {
-                const saved = await confirmed();
-                if (saved) return saved;
-            }
-            throw error;
-        }
+        return request(`/${id}${path}`, method, body, draft.revision, operationId);
     };
+}
+
+export function saveDraft(draft, invoices) {
+    return mutation(draft, "", "PUT", { invoices });
 }
 
 export async function digest(file) {

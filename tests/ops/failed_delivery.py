@@ -10,7 +10,7 @@ from uuid import uuid4
 from starlette.datastructures import Headers, UploadFile
 
 from src.db.schema import SessionLocal, User
-from src.models.drafts import FileSpec, NewDraft
+from src.models.drafts import DraftContents, FileSpec
 from src.services import drafts, submission_workflow
 from src.services.delivery import claim, deliver
 
@@ -18,9 +18,8 @@ from src.services.delivery import claim, deliver
 def reviewed(sessions, owner=1, vendor="Vendor"):
     key, invoice = uuid4(), uuid4()
     content = b"%PDF-file"
-    body = NewDraft.model_validate(
+    body = DraftContents.model_validate(
         {
-            "id": key,
             "invoices": [
                 {
                     "id": invoice,
@@ -50,8 +49,8 @@ def reviewed(sessions, owner=1, vendor="Vendor"):
         headers=Headers({"content-type": "application/pdf"}),
     )
     with sessions() as session:
-        drafts.create(session, owner, body)
-        drafts.upload_file(session, owner, str(key), 1, spec, file)
+        drafts.save(session, drafts.Write(owner, str(key), 0, str(uuid4())), body)
+        drafts.save(session, drafts.Write(owner, str(key), 1, str(uuid4())), spec, file)
     with sessions.begin() as session:
         review = drafts.locked(session, owner, str(key), 2)
         token = submission_workflow.review_stamp(session.get_one(User, owner), review)
