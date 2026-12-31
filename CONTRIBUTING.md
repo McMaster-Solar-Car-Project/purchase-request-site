@@ -153,8 +153,9 @@ Only the worker gets the Drive grant. Existing passwords work during Gmail outag
 Open **Admin dashboard → Members**. For an existing profile, confirm the
 member ID and sign-in address with the club, then choose **Enable and invite**.
 For new members, enter up to 50 approved addresses and choose **Send invitations**.
-Each new account gets a separate profile. The results page lists skipped
-addresses and the reason for each skip once. Existing profiles stay unchanged.
+Each new account gets a separate profile. After you submit, the page shows
+which addresses it skipped and why. This list disappears on refresh.
+Existing profiles stay unchanged.
 Only the approved sign-in address receives password links.
 
 Refresh to check whether Gmail accepted the email. Background sends can be
@@ -177,7 +178,7 @@ these commands.
 - `enable ID` and `disable ID` change access. `invite-new EMAIL` creates a new
   profile. `make-admin EMAIL` bootstraps an officer at an existing login.
 
-### Reimbursement amounts### Reimbursement amounts
+### Reimbursement amounts
 
 Keep full decimal precision through item totals, discounts, tax and shipping.
 For USD receipts, use the actual CAD charge and keep the original charge for
@@ -293,14 +294,17 @@ The project uses Lefthook for git hooks. These run automatically on commit:
 
 ## Deployment
 
-**First local login release only.** Migration `0008_local_auth` removes Firebase
-IDs, retires old sessions and closes all existing accounts for approval.
+**First local login release only.** Merging the PR does not deploy the app.
+Migration `0008_local_auth` removes Firebase IDs, retires old sessions and
+disables all existing logins until an officer approves them again.
 It keeps member IDs, documents, drafts and claims. It clears ambiguous duplicate
 login addresses and removes legacy admin privileges. It sends no emails.
 
 1. Pause writes, drain deliveries and verify a restorable Neon backup and a
    matching private file backup. Keep the old release for rollback.
-2. Confirm `PUBLIC_ORIGIN` and the app's Gmail grant. Set
+2. Confirm the first officer's sign-in address, `PUBLIC_ORIGIN` and the app's
+   Gmail grant. The release script checks configuration without sending a
+   test email. Set
    `LOCAL_AUTH_CUTOVER=0008_local_auth` in the droplet's private `.env`
    for this release. Run the manual workflow below, then remove this setting.
 3. Use `lookup` to confirm the first officer's existing ID. Correct the login
