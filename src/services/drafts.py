@@ -148,8 +148,7 @@ def save(
 ) -> dict:
     """Apply one edit or confirm an exact retry of the latest committed revision."""
     owner, key = write.owner, write.key
-    # Keep the original wire keys in the digest so retries survive upgrades.
-    payload = change.model_dump(mode="json", by_alias=True) if change else None
+    payload = change.model_dump(mode="json") if change else None
     # FileSpec includes the size and checksum verified by stage().
     identity = [payload, upload.filename, upload.content_type] if upload else payload
     operation = {
@@ -176,7 +175,8 @@ def save(
         draft.receipts = []
         draft.attachments = []
     elif isinstance(change, DraftContents):
-        draft.receipts = change.model_dump(mode="json")["receipts"]
+        assert payload is not None
+        draft.receipts = payload["receipts"]
         retained = {p["id"] for p in draft.receipts}
         draft.attachments = [
             doc for doc in draft.attachments if doc["receipt_id"] in retained

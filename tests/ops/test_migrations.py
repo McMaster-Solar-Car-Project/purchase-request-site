@@ -77,7 +77,7 @@ def assert_current(db):
     with db.connect() as conn:
         assert conn.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalars().all() == ["0009_draft_retries"]
+        ).scalars().all() == ["0010_draft_fields"]
     command.check(CONFIG)
 
 
@@ -99,13 +99,72 @@ def test_draft_retry_migration_preserves_an_existing_review(legacy):
             VALUES (427, 'sample', 4, 'active', now(), '[{"vendor_name":"Shop"}]',
                     '[{"name":"receipt.pdf"}]', 'reviewed')
         """)
-    command.upgrade(CONFIG, "head")
+    command.upgrade(CONFIG, "0009_draft_retries")
     with legacy.connect() as conn:
         draft = conn.execute(sa.select(ClaimDraft)).one()
         assert draft.last_write is None and draft.revision == 4
         assert draft.review_hash == "reviewed"
         assert draft.invoices == [{"vendor_name": "Shop"}]
         assert draft.attachments == [{"name": "receipt.pdf"}]
+
+
+def test_draft_field_migration_preserves_files_and_invalidates_active_reviews(legacy):
+    command.upgrade(CONFIG, "0009_draft_retries")
+    drafts = sa.Table("claim_drafts", sa.MetaData(), autoload_with=legacy)
+    receipts = [
+        {
+            "id": "a",
+            "vendor_name": "Shop",
+            "items": [{"price": "100.005"}, {"price": ""}],
+        },
+        {"id": "b", "vendor_name": "Café", "items": [{"price": "1.23"}]},
+    ]
+    files = [
+        {"id": "pdf", "invoice_id": "b", "kind": "proof", "sha256": "a" * 64},
+        {"id": "image", "invoice_id": "a", "kind": "receipt", "sha256": "b" * 64},
+    ]
+    retry = {"id": "last", "digest": "b" * 64}
+    with legacy.begin() as conn:
+        for state in ("active", "submitted", "discarded"):
+            conn.execute(
+                drafts.insert().values(
+                    user_id=427,
+                    id=state,
+                    state=state,
+                    revision=4,
+                    updated_at=sa.func.now(),
+                    invoices=receipts if state == "active" else [],
+                    attachments=files if state == "active" else [],
+                    last_write=retry,
+                    review_hash="reviewed",
+                )
+            )
+
+    def read():
+        with legacy.connect() as conn:
+            return {row.state: row for row in conn.execute(sa.select(drafts))}
+
+    before = read()
+    command.upgrade(CONFIG, "head")
+    command.upgrade(CONFIG, "head")
+    after = read()
+    assert after["submitted"] == before["submitted"]
+    assert after["discarded"] == before["discarded"]
+    active = after["active"]
+    assert active.revision == 5
+    assert active.review_hash is None and active.last_write is None
+    assert active.invoices == [
+        {"id": "a", "vendor_name": "Shop", "line_items": receipts[0]["items"]},
+        {"id": "b", "vendor_name": "Café", "line_items": receipts[1]["items"]},
+    ]
+    assert active.attachments == [
+        {"id": "pdf", "receipt_id": "b", "kind": "proof", "sha256": "a" * 64},
+        {"id": "image", "receipt_id": "a", "kind": "receipt", "sha256": "b" * 64},
+    ]
+    command.downgrade(CONFIG, "0009_draft_retries")
+    restored = read()["active"]
+    assert restored.invoices == receipts and restored.attachments == files
+    assert restored.review_hash is None and restored.last_write is None
 
 
 def test_verified_adoption_and_repeat(legacy):

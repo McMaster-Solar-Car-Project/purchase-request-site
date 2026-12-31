@@ -25,11 +25,9 @@ router = APIRouter(tags=["success"])
 def success_page(
     request: Request,
     draft_id: UUID | None = None,
-    submission_id: UUID | None = None,
     account: Principal = Depends(current_member),
     db: Session = Depends(get_db),
 ):
-    draft_id = draft_id or submission_id
     if not draft_id:
         return RedirectResponse("/dashboard", status_code=303)
     claim = accepted_claim(db, account.id, str(draft_id))

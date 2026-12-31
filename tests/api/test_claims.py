@@ -95,9 +95,7 @@ def upload(
     )
 
 
-def test_existing_draft_and_claim_keep_storage_keys_and_finance_profile(
-    site, signed_in_client
-):
+def test_draft_and_claim_use_the_reviewed_fields(site, signed_in_client):
     client, sessions = site
     with sessions.begin() as db:
         db.get_one(Member, 1).contact_email = "contact@example.com"
@@ -108,16 +106,16 @@ def test_existing_draft_and_claim_keep_storage_keys_and_finance_profile(
             text("SELECT invoices, last_write FROM claim_drafts")
         ).one()
         receipts = json.loads(stored)
-        assert receipts[0]["items"][0]["name"] == "Cell"
-        previous = json.dumps({"invoices": receipts}, sort_keys=True).encode()
-        assert json.loads(last_write)["digest"] == hashlib.sha256(previous).hexdigest()
+        assert receipts[0]["line_items"][0]["name"] == "Cell"
+        payload = json.dumps({"receipts": receipts}, sort_keys=True).encode()
+        assert json.loads(last_write)["digest"] == hashlib.sha256(payload).hexdigest()
 
     assert upload(client, path).status_code == 200
     with sessions() as db:
         attachments = json.loads(
             db.scalar(text("SELECT attachments FROM claim_drafts"))
         )
-        assert attachments[0]["invoice_id"] == receipts[0]["id"]
+        assert attachments[0]["receipt_id"] == receipts[0]["id"]
 
     review = client.post(key + "/review", headers=headers(2)).json()
     assert review["profile"] == {
@@ -127,16 +125,15 @@ def test_existing_draft_and_claim_keep_storage_keys_and_finance_profile(
         "contact_email": "contact@example.com",
         "etransfer_email": "personal@example.com",
     }
-    assert review["receipts"][0]["line_items"] == receipts[0]["items"]
-    assert review["attachments"][0]["receipt_id"] == receipts[0]["id"]
+    assert review["receipts"] == receipts
+    assert review["attachments"] == attachments
     response = client.post(
         key + "/submit", json={"token": review["token"]}, headers=headers(2)
     )
     ref = response.json()["reference"]
     with sessions() as db:
         claim = db.get_one(Claim, ref)
-        assert claim.profile["email"] == "contact@example.com"
-        assert claim.profile["e_transfer_email"] == "personal@example.com"
+        assert claim.profile == review["profile"]
         plan = Plan(claim, [], {"month": "month", "folder": "folder"})
         row = dict(plan.targets())["sheet"]
         assert isinstance(row, SheetRow)
@@ -146,11 +143,32 @@ def test_existing_draft_and_claim_keep_storage_keys_and_finance_profile(
             "personal@example.com",
         ]
 
-    assert client.get("/submissions").text == client.get("/claims").text
-    assert client.get(f"/submissions/{ref}/report").content.startswith(b"PK")
-    assert (
-        "Claim submitted" in client.get("/success?submission_id=" + review["id"]).text
+    assert client.get("/submissions").status_code == 404
+    assert client.get(f"/submissions/{ref}/report").status_code == 404
+    old_link = client.get("/success?submission_id=" + review["id"])
+    assert old_link.headers["location"] == "/dashboard"
+
+
+def test_pending_claim_with_original_profile_still_delivers():
+    claim = Claim(
+        accepted_at=datetime.now(UTC),
+        total_cad=Decimal("100"),
+        profile={
+            "name": "Test Member",
+            "team": "Software",
+            "address": "Original address",
+            "email": "contact@example.com",
+            "e_transfer_email": "pay@example.com",
+        },
     )
+    plan = Plan(claim, [], {"month": "month", "folder": "folder"})
+    row = dict(plan.targets())["sheet"]
+    assert isinstance(row, SheetRow)
+    assert row.values[2:5] == [
+        "contact@example.com",
+        "Original address",
+        "pay@example.com",
+    ]
 
 
 def test_revision_csrf_stale_and_item_lifecycle(signed_in_client):

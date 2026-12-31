@@ -134,7 +134,7 @@ def _freeze_reports(
 def _fingerprint(receipts: list[Receipt], uploads: list[Document]) -> str:
     # Exclude the mutable profile, credentials, CSRF, and generated workbooks.
     payload = [
-        [receipt.model_dump(mode="json", by_alias=True) for receipt in receipts],
+        [receipt.model_dump(mode="json") for receipt in receipts],
         [(d.filename, d.sha256) for d in uploads],
     ]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -208,7 +208,7 @@ def review_stamp(member: Member, draft: ClaimDraft) -> str:
         draft.id,
         draft.revision,
         str(get_settings().minimum_total_cad_amount),
-        ClaimProfile.model_validate(member).model_dump(mode="json", by_alias=True),
+        ClaimProfile.model_validate(member).model_dump(mode="json"),
         hashlib.sha256(member.signature_data or b"").hexdigest(),
         hashlib.sha256(member.void_cheque or b"").hexdigest(),
     ]
@@ -301,7 +301,7 @@ def accept_claim(
                 request_hash=digest,
                 accepted_at=now,
                 available_at=now,
-                profile=profile.model_dump(mode="json", by_alias=True),
+                profile=profile.model_dump(mode="json"),
                 total_cad=sum((i.total_cad_amount for i in receipts), Decimal(0)),
                 drive_parent=settings.google_drive_parent_folder_id,
                 sheet_id=settings.google_sheet_id,

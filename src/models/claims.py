@@ -49,11 +49,11 @@ class LineItem(BaseModel):
 class Receipt(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    number: int = Field(ge=1, serialization_alias="form_number")
+    number: int = Field(ge=1)
     vendor_name: str = Field(min_length=1)
     purchase_date: date
     is_usd: bool
-    line_items: list[LineItem] = Field(min_length=1, serialization_alias="items")
+    line_items: list[LineItem] = Field(min_length=1)
     discount_amount: NonNegDecimal = Decimal(0)
     hst_gst_amount: NonNegDecimal = Decimal(0)
     shipping_amount: NonNegDecimal = Decimal(0)
