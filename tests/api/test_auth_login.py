@@ -679,9 +679,9 @@ def test_invite_batch_reuses_gmail_and_continues_after_one_failure(
     site, monkeypatch, caplog
 ):
     from types import SimpleNamespace
-    from unittest.mock import MagicMock
 
     from src.models.google_auth import GmailGrant
+    from tests.google_http import mock_send, reply
 
     client, sessions = site
     with sessions.begin() as db:
@@ -695,10 +695,19 @@ def test_invite_batch_reuses_gmail_and_continues_after_one_failure(
     config = SimpleNamespace(gmail_grant=grant, public_origin="https://example.org")
     monkeypatch.setattr(reset_email, "get_settings", lambda: config)
     monkeypatch.setattr(reset_email, "SessionLocal", sessions)
-    factory = MagicMock()
-    monkeypatch.setattr(reset_email, "build", factory)
-    execute = factory.return_value.__enter__.return_value.users.return_value.messages.return_value.send.return_value.execute
-    execute.side_effect = [{"id": "one"}, OSError("private payload"), {"id": "three"}]
+    send = mock_send(monkeypatch)
+    send.side_effect = [
+        reply(
+            {
+                "access_token": "synthetic",
+                "expires_in": 3600,
+                "scope": " ".join(GmailGrant.scopes),
+            }
+        ),
+        reply({"id": "one"}),
+        OSError("private payload"),
+        reply({"id": "three"}),
+    ]
     login(client)
     client.post(
         "/admin/members/invite",
@@ -707,9 +716,12 @@ def test_invite_batch_reuses_gmail_and_continues_after_one_failure(
             "emails": "one@example.org,two@example.org,three@example.org",
         },
     )
-    factory.assert_called_once()
-    assert execute.call_count == 3
-    assert all(c.kwargs == {"num_retries": 0} for c in execute.call_args_list)
+    token_url, *deliveries = [call.args[0].url for call in send.call_args_list]
+    assert token_url == "https://oauth2.googleapis.com/token"
+    assert (
+        deliveries
+        == ["https://gmail.googleapis.com/gmail/v1/users/me/messages/send"] * 3
+    )
     assert "private payload" not in caplog.text
     with sessions() as db:
         assert db.execute(

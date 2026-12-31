@@ -9,7 +9,6 @@ from email.message import EmailMessage
 from typing import Literal
 from urllib.parse import urlencode
 
-from googleapiclient.discovery import build
 from sqlalchemy import select, update
 from sqlalchemy.orm import defer
 
@@ -18,7 +17,7 @@ from src.core.settings import get_settings
 from src.db.models import AuthToken, Member
 from src.db.schema import SessionLocal
 from src.services import accounts
-from src.services.finance import GoogleHttp
+from src.services.google_http import google_session, request
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +32,7 @@ def gmail_sender() -> Generator[Callable[[str, str, str], None]]:
     grant = get_settings().gmail_grant
     if grant is None:
         raise ValueError("Missing Gmail configuration")
-    with build(
-        "gmail", "v1", http=GoogleHttp(grant.credentials()), static_discovery=True
-    ) as api:
-        messages = api.users().messages()
+    with google_session(grant.credentials()) as http:
 
         def send(to_address: str, subject: str, body: str) -> None:
             message = EmailMessage()
@@ -45,9 +41,12 @@ def gmail_sender() -> Generator[Callable[[str, str, str], None]]:
             message["Subject"] = subject
             message.set_content(body)
             raw = urlsafe_b64encode(message.as_bytes()).decode("ascii")
-            result = messages.send(userId="me", body={"raw": raw}).execute(
-                num_retries=0
-            )
+            result = request(
+                http,
+                "POST",
+                "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+                json={"raw": raw},
+            ).json()
             if not result.get("id"):
                 raise ValueError("Missing Gmail acknowledgement")
 

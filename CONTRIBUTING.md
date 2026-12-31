@@ -148,6 +148,17 @@ Keep mailbox access limited to trusted administrators. Sent mail contains
 working links until used or expired. The web app sends through the Gmail API.
 Only the worker gets the Drive grant. Existing passwords work during Gmail outages.
 
+### Google API writes
+
+Use `src/services/google_http.py` for Drive, Sheets and Gmail requests.
+It uses `google-auth` with `requests` and sets a five-second connect timeout
+and a 35-second read timeout. Tokens refresh before a request when needed.
+
+A lost response can mean Google already accepted a write. Keep automatic
+retries and redirects off for API writes. The delivery worker checks Drive
+and Sheets for an exact match before it continues. Run
+`bash tests/ops/delivery.sh` to verify recovery after a lost response.
+
 ### Member access
 
 Open **Admin dashboard → Members**. For an existing profile, confirm the
