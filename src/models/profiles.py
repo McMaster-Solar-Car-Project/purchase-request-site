@@ -14,13 +14,13 @@ class ProfileUpdateInput(BaseModel):
 
 
 class ClaimProfile(BaseModel):
-    # These aliases are part of stored claim snapshots and existing review hashes.
+    # Older claims queued for Finance still have the original email keys.
     model_config = ConfigDict(
         str_strip_whitespace=True, from_attributes=True, validate_by_name=True
     )
 
     name: str
-    contact_email: EmailStr = Field(alias="email")
-    etransfer_email: EmailStr = Field(alias="e_transfer_email")
+    contact_email: EmailStr = Field(validation_alias="email")
+    etransfer_email: EmailStr = Field(validation_alias="e_transfer_email")
     address: str
     team: str

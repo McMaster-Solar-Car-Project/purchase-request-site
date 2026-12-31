@@ -22,7 +22,6 @@ from src.services.claim_tracking import (
 router = APIRouter(tags=["download"])
 
 
-@router.get("/submissions/{reference}/report", include_in_schema=False)
 @router.get("/claims/{reference}/report")
 def report_by_reference(
     reference: UUID,
@@ -61,7 +60,6 @@ def report_by_reference(
     )
 
 
-@router.get("/submissions", include_in_schema=False)
 @router.get("/claims")
 def history(
     request: Request,

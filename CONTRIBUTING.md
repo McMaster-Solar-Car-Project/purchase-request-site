@@ -185,8 +185,7 @@ A member signs in with `login_email`. Finance receives `contact_email` and
 with its own `line_items`. Use `/claims` for the member’s history.
 
 SQLAlchemy maps the member, claim and receipt models to the original database
-names. The JSON keys on disk and in retry hashes also stay stable so that an
-upgrade or rollback can read the same drafts and queued claims.
+names. The editor, stored drafts and retry hashes use the same field names.
 
 ### Drafts and claim amounts
 
@@ -348,6 +347,11 @@ login addresses and removes legacy admin privileges. It sends no emails.
    Restoring the old image requires restoring the matching database backup.
    Retain the old Firebase configuration until the rollback window closes.
    Publish the updated privacy page separately when switching sign-in.
+
+Migration `0010_draft_fields` updates active drafts to use `line_items` and
+`receipt_id`. Members with the editor open must reload and review their drafts
+again. Saved details and files stay in place. Submitted claims and pending
+deliveries are unchanged.
 
 Run **Build and Deploy to Production** manually from `main`. Use `prepare_only`
 to pull the exact image and validate Compose while the site stays online.

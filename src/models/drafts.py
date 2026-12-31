@@ -41,7 +41,7 @@ class DraftReceipt(Fields):
     us_additional_fees: Value = ""
     total_cad_amount: Value = ""
     line_items: list[DraftLineItem] = Field(
-        min_length=1, max_length=MAX_LINE_ITEMS_PER_RECEIPT, serialization_alias="items"
+        min_length=1, max_length=MAX_LINE_ITEMS_PER_RECEIPT
     )
 
     @model_validator(mode="after")
@@ -52,7 +52,7 @@ class DraftReceipt(Fields):
 
 
 class Attachment(Fields):
-    receipt_id: UUID = Field(serialization_alias="invoice_id")
+    receipt_id: UUID
     kind: Evidence
 
 
@@ -62,9 +62,7 @@ class FileSpec(Attachment):
 
 
 class DraftContents(Fields):
-    receipts: list[DraftReceipt] = Field(
-        max_length=MAX_RECEIPTS, serialization_alias="invoices"
-    )
+    receipts: list[DraftReceipt] = Field(max_length=MAX_RECEIPTS)
 
     @model_validator(mode="after")
     def distinct_receipts(self):

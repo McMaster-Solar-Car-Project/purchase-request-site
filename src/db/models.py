@@ -16,7 +16,6 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
-    TypeDecorator,
     UniqueConstraint,
     text,
 )
@@ -257,30 +256,6 @@ class DeliveryAudit(Base):
     detail: Mapped[str]
 
 
-class DraftRows(TypeDecorator[list[dict]]):
-    """Keep the original draft JSON readable by both this release and a rollback."""
-
-    impl = JSON
-    cache_ok = True
-
-    def __init__(self, stored: str, current: str):
-        self.stored = stored
-        self.current = current
-        super().__init__()
-
-    def process_bind_param(self, value, dialect):
-        return [
-            {self.stored if k == self.current else k: v for k, v in row.items()}
-            for row in value
-        ]
-
-    def process_result_value(self, value, dialect):
-        return [
-            {self.current if k == self.stored else k: v for k, v in row.items()}
-            for row in value
-        ]
-
-
 class ClaimDraft(Base):
     """The bounded editor document is one revision, including file pointers."""
 
@@ -305,12 +280,8 @@ class ClaimDraft(Base):
     revision: Mapped[int] = mapped_column()
     state: Mapped[str]
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    receipts: Mapped[list[dict]] = mapped_column(
-        "invoices", DraftRows("items", "line_items")
-    )
-    attachments: Mapped[list[dict]] = mapped_column(
-        DraftRows("invoice_id", "receipt_id")
-    )
+    receipts: Mapped[list[dict]] = mapped_column("invoices", JSON)
+    attachments: Mapped[list[dict]] = mapped_column(JSON)
     review_hash: Mapped[str | None] = mapped_column(String(64))
     last_write: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))
     __mapper_args__ = {"version_id_col": revision, "version_id_generator": False}
