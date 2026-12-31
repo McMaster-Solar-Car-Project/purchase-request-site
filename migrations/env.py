@@ -11,7 +11,7 @@ from src.db.models import Base, normalize_postgres_url
 
 def disallow_stamp(ctx, step, heads, run_args) -> None:
     if step.is_stamp:
-        raise CommandError("Use upgrade head for verified adoption, never stamp")
+        raise CommandError("Run upgrade head to apply migrations, never stamp")
 
 
 def run_migrations() -> None:

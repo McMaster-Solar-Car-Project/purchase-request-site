@@ -359,6 +359,20 @@ changed, use a compatible build or restore the corresponding backup.
 When moving servers, update the Actions host, SSH credentials and the verified
 public host key in `ops/production_known_hosts`.
 
+### Restoring an older database
+
+The baseline creates an empty installation at `0010_draft_fields`. Databases
+already at that revision skip it. Keep the baseline fixed and add a new
+migration for each subsequent change.
+
+For a backup older than `0010_draft_fields`, restore the database and matching
+private files in isolation. Set `DATABASE_URL` to the restored database and
+run `uv run --frozen alembic upgrade 0010_draft_fields` from
+[commit e2bd140](https://github.com/McMaster-Solar-Car-Project/purchase-request-site/commit/e2bd14055f5ec9a27dd785f403307cf897720e2a),
+which contains the original migrations. Then run `uv run --frozen alembic upgrade head`
+from the current checkout against the same database. Never stamp a restored
+database to skip the data conversions.
+
 ## Opening GitHub Issues
 
 ### Bug Reports

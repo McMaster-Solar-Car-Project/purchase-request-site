@@ -1,4 +1,4 @@
-"""Email normalization for invitations and historical Alembic migration 0002."""
+"""Email normalization for invitations and sign-in."""
 
 from email_validator import EmailNotValidError, validate_email
 

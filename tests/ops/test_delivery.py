@@ -98,18 +98,6 @@ class Fake:
         return self.ids[key]
 
 
-def test_downgrade_waits_for_claims_that_need_the_new_worker(queue):
-    config = Config("alembic.ini")
-    submit()
-    with pytest.raises(CommandError, match="Finish delivering"):
-        command.downgrade(config, "0009_draft_retries")
-
-    run_once(Fake())
-    command.downgrade(config, "0009_draft_retries")
-    with queue() as db:
-        assert db.query(Claim).one().status == "delivered"
-
-
 def test_two_simultaneous_acceptances_and_claims(queue, tmp_path, monkeypatch):
     key, token = reviewed(queue)
     barrier = Barrier(2)
