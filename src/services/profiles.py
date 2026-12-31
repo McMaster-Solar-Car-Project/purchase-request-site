@@ -1,19 +1,10 @@
 import base64
-import logging
-from pathlib import Path
 from typing import NamedTuple
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.db.models import PDF_HEADER, PNG_HEADER, Member
-
-logger = logging.getLogger(__name__)
-
-DEFAULT_NAME = "default_name"
-DEFAULT_ETRANSFER_EMAIL = "default_email@gmail.com"
-DEFAULT_ADDRESS = "Please update your address"
-DEFAULT_TEAM = "Please update your team"
 
 
 class ProfileSummary(NamedTuple):
@@ -59,41 +50,16 @@ def signature_data_url(member: Member) -> str | None:
     return f"data:image/png;base64,{base64_data}"
 
 
-def _write_document(file_path: str, data: bytes) -> bool:
-    try:
-        Path(file_path).write_bytes(data)
-        return True
-    except OSError:
-        logger.exception("Could not save document to %s", file_path)
-        return False
-
-
-def save_signature_to_file(member: Member, file_path: str) -> bool:
-    return bool(member and member.signature_data) and _write_document(
-        file_path, member.signature_data
-    )
-
-
-def save_void_cheque_to_file(member: Member, file_path: str) -> bool:
-    if not member or not member.void_cheque:
-        return False
-    if not member.has_valid_void_cheque:
-        logger.warning("Void cheque data is not a valid PDF header")
-        return False
-    return _write_document(file_path, member.void_cheque)
-
-
 def is_profile_complete(member: Member | ProfileSummary) -> bool:
-    if not member or not (member.contact_email and member.contact_email.strip()):
-        return False
     fields = (
-        (member.name, DEFAULT_NAME),
-        (member.etransfer_email, DEFAULT_ETRANSFER_EMAIL),
-        (member.address, DEFAULT_ADDRESS),
-        (member.team, DEFAULT_TEAM),
+        member.name,
+        member.contact_email,
+        member.etransfer_email,
+        member.address,
+        member.team,
     )
-    has_details = all(
-        value and value.strip() not in ("", placeholder)
-        for value, placeholder in fields
+    return (
+        all(value.strip() for value in fields)
+        and member.has_valid_signature
+        and member.has_valid_void_cheque
     )
-    return has_details and member.has_valid_signature and member.has_valid_void_cheque

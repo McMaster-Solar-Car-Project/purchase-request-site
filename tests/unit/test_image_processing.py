@@ -1,5 +1,6 @@
 from io import BytesIO
 
+import pytest
 from openpyxl import Workbook
 from PIL import Image
 
@@ -21,20 +22,25 @@ def test_convert_signature_to_png_bytes_resizes_wide_images() -> None:
     source = _make_image_bytes(MAX_SIGNATURE_WIDTH * 2, 100)
     converted = convert_signature_to_png_bytes(source)
 
-    assert converted is not None
     out = Image.open(BytesIO(converted))
     assert out.format == "PNG"
     assert out.width == MAX_SIGNATURE_WIDTH
 
 
-def test_insert_signature_at_cell_returns_false_when_missing(tmp_path) -> None:
-    ws = Workbook().active
-    assert insert_signature_at_cell(ws, str(tmp_path)) is False
+def test_invalid_signature_raises_validation_error():
+    with pytest.raises(ValueError, match="PNG or JPEG"):
+        convert_signature_to_png_bytes(b"broken")
+
+
+def test_missing_signature_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        insert_signature_at_cell(Workbook().active, tmp_path, "B5", 200, 60)
 
 
 def test_insert_signature_at_cell_inserts_existing_png(tmp_path) -> None:
     (tmp_path / "signature.png").write_bytes(_make_image_bytes(50, 20))
     ws = Workbook().active
 
-    assert insert_signature_at_cell(ws, str(tmp_path), cell_location="B5") is True
-    assert len(ws._images) == 1  # type: ignore[attr-defined]
+    insert_signature_at_cell(ws, tmp_path, "B5", 200, 60)
+    (image,) = ws._images
+    assert (image.anchor, image.width, image.height) == ("B5", 200, 60)

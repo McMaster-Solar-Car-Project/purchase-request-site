@@ -5,7 +5,7 @@ from tempfile import NamedTemporaryFile
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.core.assets import STATIC_DIRECTORY
@@ -72,16 +72,10 @@ class Settings(BaseSettings):
     gmail_oauth: SecretStr = Field(default=SecretStr(""), alias="GMAIL_OAUTH_JSON")
 
     google_sheet_id: str = Field(default="", alias="GOOGLE_SHEET_ID")
-    google_drive_folder_id: str = Field(
-        default="",
-        validation_alias=AliasChoices("GOOGLE_DRIVE_FOLDER_ID", "PARENT_FOLDER_ID"),
-    )  # gitleaks: allowlist
+    google_drive_folder_id: str = Field(default="", alias="GOOGLE_DRIVE_FOLDER_ID")
     google_test_drive_folder_id: str = Field(
         default="",
         alias="GOOGLE_TEST_DRIVE_FOLDER_ID",
-    )
-    retired_drive_account: SecretStr = Field(
-        default=SecretStr(""), alias="DRIVE_SERVICE_ACCOUNT_JSON"
     )
     drive_oauth: SecretStr = Field(default=SecretStr(""), alias="DRIVE_OAUTH_JSON")
 
@@ -237,9 +231,6 @@ class Settings(BaseSettings):
 
     @property
     def drive_grant(self) -> DriveGrant | None:
-        # Never silently switch an older deployment to another Google account.
-        if self.retired_drive_account.get_secret_value():
-            raise ValueError("Remove the retired DRIVE_SERVICE_ACCOUNT_JSON setting")
         raw = self.drive_oauth.get_secret_value()
         if not raw:
             return None

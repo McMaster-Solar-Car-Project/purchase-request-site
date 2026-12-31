@@ -229,15 +229,22 @@ def test_usd_documents_have_distinct_paths_and_accept_exact_limits(
     assert (folder / "proof_of_payment_1.pdf").read_bytes() == b"%PDF-two"
 
 
-@pytest.mark.parametrize(
-    "save_document", ["save_signature_to_file", "save_void_cheque_to_file"]
-)
-def test_missing_profile_documents_block_delivery(pipeline, monkeypatch, save_document):
-    monkeypatch.setattr(workflow, save_document, lambda *_: False)
+@pytest.mark.parametrize("filename", ["signature.png", "void_cheque.pdf"])
+def test_document_write_failure_keeps_review_for_retry(pipeline, monkeypatch, filename):
     review = review_draft(pipeline.client, receipt()).json()
-    assert submit_review(pipeline.client, review).status_code == 422
+    write_bytes = Path.write_bytes
+
+    def fail_write(path, data):
+        if path.name == filename:
+            raise OSError("Cannot write document")
+        return write_bytes(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", fail_write)
+        assert submit_review(pipeline.client, review).status_code == 500
     pipeline.purchase.assert_not_called()
     assert not list(pipeline.settings.sessions_root.glob("batch-*"))
+    assert submit_review(pipeline.client, review).json()["status"] == "received"
 
 
 @pytest.mark.parametrize("count", [30, 50])

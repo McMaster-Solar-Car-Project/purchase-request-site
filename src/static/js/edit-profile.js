@@ -16,18 +16,7 @@ function warnBeforeLeaving(event) {
     event.returnValue = true;
 }
 form.addEventListener("input", () => window.addEventListener("beforeunload", warnBeforeLeaving));
-form.addEventListener("submit", event => {
-    let message;
-    if (form.elements.name.value === "default_name") message = "Enter your name.";
-    else if (form.elements.etransfer_email.value === "default_email@gmail.com") message = "Enter your e-transfer email.";
-    if (message) {
-        event.preventDefault();
-        event.stopPropagation();
-        alert(message);
-    } else {
-        window.removeEventListener("beforeunload", warnBeforeLeaving);
-    }
-});
+form.addEventListener("submit", () => window.removeEventListener("beforeunload", warnBeforeLeaving));
 
 for (const input of form.querySelectorAll('input[type="file"][data-filename-id]')) {
     input.addEventListener("change", () => updateFileName(input, input.dataset.filenameId));

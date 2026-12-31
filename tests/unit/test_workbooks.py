@@ -124,9 +124,8 @@ def test_create_purchase_request_supports_fifty_item_template_rows(
 
     def fake_insert_signature_at_cell(
         ws, _session_folder: Path, cell_location: str, width: int, height: int
-    ) -> bool:
+    ) -> None:
         signature_calls.append((ws.title, cell_location, width, height))
-        return True
 
     monkeypatch.setattr(
         workbooks, "insert_signature_at_cell", fake_insert_signature_at_cell
@@ -189,7 +188,7 @@ def test_create_purchase_request_deletes_unsubmitted_receipt_sheets(
     monkeypatch.setattr(
         workbooks,
         "insert_signature_at_cell",
-        lambda *_args, **_kwargs: True,
+        lambda *_args, **_kwargs: None,
     )
 
     output = workbooks.create_purchase_request(
@@ -230,9 +229,8 @@ def test_create_purchase_request_populates_receipt25_and_removes_unused_sheets(
 
     def fake_insert_signature_at_cell(
         ws, _session_folder: Path, cell_location: str, width: int, height: int
-    ) -> bool:
+    ) -> None:
         signature_calls.append((ws.title, cell_location, width, height))
-        return True
 
     monkeypatch.setattr(
         workbooks, "insert_signature_at_cell", fake_insert_signature_at_cell
@@ -308,9 +306,8 @@ def test_create_expense_report_supports_twenty_five_rows_and_hides_unused(
 
     def fake_insert_signature_at_cell(
         _ws, _session_folder: Path, cell_location: str, width: int, height: int
-    ) -> bool:
+    ) -> None:
         signature_calls.append((cell_location, width, height))
-        return True
 
     monkeypatch.setattr(
         workbooks, "insert_signature_at_cell", fake_insert_signature_at_cell
@@ -367,7 +364,7 @@ def test_workbook_failure_propagates_and_removes_partial_file(
         path.write_bytes(b"partial")
         raise OSError("Cannot save")
 
-    monkeypatch.setattr(workbooks, "insert_signature_at_cell", lambda *_: True)
+    monkeypatch.setattr(workbooks, "insert_signature_at_cell", lambda *_: None)
     monkeypatch.setattr(Workbook, "save", partial_save)
     with pytest.raises(OSError, match="Cannot save"):
         writer(_make_profile(), [_make_receipt()], tmp_path)

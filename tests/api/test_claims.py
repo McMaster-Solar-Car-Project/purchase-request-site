@@ -149,28 +149,6 @@ def test_draft_and_claim_use_the_reviewed_fields(site, signed_in_client):
     assert old_link.headers["location"] == "/dashboard"
 
 
-def test_pending_claim_with_original_profile_still_delivers():
-    claim = Claim(
-        accepted_at=datetime.now(UTC),
-        total_cad=Decimal("100"),
-        profile={
-            "name": "Test Member",
-            "team": "Software",
-            "address": "Original address",
-            "email": "contact@example.com",
-            "e_transfer_email": "pay@example.com",
-        },
-    )
-    plan = Plan(claim, [], {"month": "month", "folder": "folder"})
-    row = dict(plan.targets())["sheet"]
-    assert isinstance(row, SheetRow)
-    assert row.values[2:5] == [
-        "contact@example.com",
-        "Original address",
-        "pay@example.com",
-    ]
-
-
 def test_revision_csrf_stale_and_item_lifecycle(signed_in_client):
     client = signed_in_client
     assert client.put(f"{BASE}/{uid()}", json={"receipts": []}).status_code == 403

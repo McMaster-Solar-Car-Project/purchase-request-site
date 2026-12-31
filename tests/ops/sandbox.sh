@@ -7,8 +7,8 @@ lab=$(mktemp -d)
 project="purchase-test-$(basename "$lab" | tr '[:upper:].' '[:lower:]-')"
 export APP_IMAGE="$project:test" APP_BIND=127.0.0.1:0 ENVIRONMENT=testing
 export DATABASE_URL=postgresql://postgres@postgres/postgres
-unset SESSIONS_ROOT SESSION_SECRET GOOGLE_SHEET_ID GOOGLE_TEST_DRIVE_FOLDER_ID
-unset DRIVE_SERVICE_ACCOUNT_JSON DRIVE_OAUTH_JSON GMAIL_OAUTH_JSON
+unset SESSIONS_ROOT SESSION_SECRET GOOGLE_SHEET_ID GOOGLE_DRIVE_FOLDER_ID GOOGLE_TEST_DRIVE_FOLDER_ID
+unset DRIVE_OAUTH_JSON GMAIL_OAUTH_JSON
 unset GOOGLE_SETTINGS__PROJECT_ID GOOGLE_SETTINGS__PRIVATE_KEY_ID GOOGLE_SETTINGS__PRIVATE_KEY
 unset GOOGLE_SETTINGS__CLIENT_EMAIL GOOGLE_SETTINGS__CLIENT_ID GOOGLE_SETTINGS__CLIENT_X509_CERT_URL
 cp -R Dockerfile .dockerignore pyproject.toml uv.lock alembic.ini migrations src docker-compose.yml tests/ops/postgres.yml "$lab/"

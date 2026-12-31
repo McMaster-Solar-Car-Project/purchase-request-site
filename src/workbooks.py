@@ -135,8 +135,7 @@ def create_expense_report(
         ws[layout.EMAIL] = profile.contact_email
         ws[layout.ADDRESS] = profile.address
         _write_expense_rows(ws, receipts)
-        if not insert_signature_at_cell(ws, folder, layout.SIGNATURE, 200, 60):
-            raise ValueError("Could not sign the expense report")
+        insert_signature_at_cell(ws, folder, layout.SIGNATURE, 200, 60)
     return output
 
 
@@ -185,8 +184,7 @@ def create_purchase_request(
                 raise ValueError(f"Purchase request template is missing {tab}")
             ws = wb[tab]
             _write_receipt(ws, profile, receipt)
-            if not insert_signature_at_cell(ws, folder, layout.SIGNATURE, 280, 70):
-                raise ValueError(f"Could not sign {tab}")
+            insert_signature_at_cell(ws, folder, layout.SIGNATURE, 280, 70)
     return output
 
 

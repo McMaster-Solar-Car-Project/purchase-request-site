@@ -34,11 +34,7 @@ from src.services.draft_files import (
     checksum,
     verified_file,
 )
-from src.services.profiles import (
-    is_profile_complete,
-    save_signature_to_file,
-    save_void_cheque_to_file,
-)
+from src.services.profiles import is_profile_complete
 from src.workbooks import create_expense_report, create_purchase_request
 
 REVIEW_POLICY = "round-final-cad-per-receipt-half-up"
@@ -115,12 +111,8 @@ def _freeze_reports(
 ) -> list[Document]:
     signature = folder / "signature.png"
     cheque = folder / "void_cheque.pdf"
-    if not save_signature_to_file(
-        member, str(signature)
-    ) or not save_void_cheque_to_file(member, str(cheque)):
-        raise ClaimError(
-            "profile_documents_failed", "Could not stage profile documents"
-        )
+    signature.write_bytes(member.signature_data)
+    cheque.write_bytes(member.void_cheque)
     purchase = create_purchase_request(profile, receipts, folder, accepted_at=instant)
     expense = create_expense_report(profile, receipts, folder, accepted_at=instant)
     return [

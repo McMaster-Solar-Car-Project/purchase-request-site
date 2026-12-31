@@ -1,4 +1,4 @@
-"""Email normalization for invitations and historical Alembic migration 0002."""
+"""Email normalization for invitations and sign-in."""
 
 from email_validator import EmailNotValidError, validate_email
 
@@ -10,6 +10,4 @@ def normalize_email(value: str) -> str | None:
         ).ascii_email
     except EmailNotValidError:
         return None
-    if not address or address.lower() == "default_email@gmail.com":
-        return None
-    return address.lower()
+    return address.lower() if address else None

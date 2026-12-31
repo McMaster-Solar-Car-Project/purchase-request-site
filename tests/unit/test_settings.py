@@ -185,20 +185,13 @@ def test_shared_drive_uses_the_same_service_account_as_sheets(monkeypatch):
     }
 
 
-@pytest.mark.parametrize("oauth", ["", "{}"])
-def test_retired_uploader_blocks_worker_before_choosing_credentials(monkeypatch, oauth):
-    settings = _settings(
-        "production",
-        SESSION_SECRET="stable-production-secret-123456789",
-        GOOGLE_SETTINGS__PRIVATE_KEY="private-test-value",
-        DRIVE_SERVICE_ACCOUNT_JSON='{"private_key":"private-test-value"}',
-        DRIVE_OAUTH_JSON=oauth,
-    )
-    monkeypatch.setattr(finance, "get_settings", lambda: settings)
-    assert "private-test-value" not in repr(settings)
-    with pytest.raises(ValueError, match="retired DRIVE_SERVICE_ACCOUNT_JSON") as exc:
-        finance.Finance()
-    assert "private-test-value" not in str(exc.value)
+def test_production_requires_drive_destination():
+    with pytest.raises(ValueError, match="google_drive_folder_id"):
+        _settings(
+            "production",
+            SESSION_SECRET="stable-production-secret-123456789",
+            GOOGLE_DRIVE_FOLDER_ID=" ",
+        )
 
 
 def test_drive_oauth_never_falls_back_or_exposes_bad_credentials():

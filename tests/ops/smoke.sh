@@ -4,7 +4,7 @@ source "$(dirname "$0")/sandbox.sh"
 
 "${compose[@]}" up -d --wait postgres
 port=$("${compose[@]}" port postgres 5432)
-(cd "$root" && TEST_POSTGRES_PORT="${port##*:}" uv run --frozen pytest tests/ops/test_migrations.py tests/ops/test_delivery.py)
+(cd "$root" && TEST_POSTGRES_PORT="${port##*:}" uv run --frozen pytest tests/ops)
 "${compose[@]}" build app
 migrate
 

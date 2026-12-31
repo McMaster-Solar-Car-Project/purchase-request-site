@@ -63,7 +63,6 @@ if [[ "$mode" == deploy ]]; then
     # Neither check starts a second server or sends a request to Google.
     run worker python -c 'from src.services.finance import Finance; Finance().close()'
     run app python -c '
-import os
 import sys
 from sqlalchemy import inspect
 from src.core.settings import get_settings
@@ -75,11 +74,10 @@ db = inspect(engine)
 cols = {c["name"] for c in db.get_columns("users")}
 if get_settings().gmail_grant is None:
     raise SystemExit("Configure GMAIL_OAUTH_JSON for invitations and account recovery.")
-if not db.has_table("reimbursements") or not (
-    ("password_hash" in cols and db.has_table("auth_tokens") and db.has_table("user_sessions")) or
-    ("firebase_uid" in cols and os.getenv("LOCAL_AUTH_CUTOVER") == "0008_local_auth")
+if "password_hash" not in cols or not all(
+    db.has_table(table) for table in ("auth_tokens", "user_sessions", "reimbursements")
 ):
-    raise SystemExit("Account cutover requires maintenance and a verified backup.")
+    raise SystemExit("Expected the existing member and claim tables.")
 ' "$root"
     mkdir "$release/before"
     cp docker-compose.yml image-tag "$release/before/"
