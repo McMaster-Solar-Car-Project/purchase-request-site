@@ -287,6 +287,30 @@ def test_admin_requires_admin_role(site):
     assert "Admin dashboard" in client.get("/home").text
 
 
+def test_enabled_member_needs_no_invitation_to_request_first_password(site, outbox):
+    client, sessions = site
+    with sessions.begin() as db:
+        db.get(User, 1).role = "admin"
+        db.get(User, 2).password_hash = None
+    assert login(client).status_code == 303
+    directory = client.get("/admin/members?q=user2")
+    assert "Needs password" in directory.text
+    assert ">Send invitation</button>" in directory.text
+    assert "Resend invitation" not in directory.text
+    token = csrf(client, "/forgot-password")
+    outbox.assert_not_called()
+    response = client.post(
+        "/password-reset",
+        data={"csrf_token": token, "email": "user2@example.com"},
+    )
+    assert response.status_code == 202
+    outbox.assert_called_once()
+    assert outbox.call_args.args[0] == "user2@example.com"
+    with sessions() as db:
+        link = db.scalars(select(AuthToken).where(AuthToken.user_id == 2)).one()
+        assert link.purpose == "invite"
+
+
 def test_admin_member_lifecycle_and_last_admin_guard(site, outbox):
     client, sessions = site
     with sessions.begin() as db:

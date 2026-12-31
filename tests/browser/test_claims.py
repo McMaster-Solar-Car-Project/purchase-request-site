@@ -282,7 +282,13 @@ def test_local_auth_settings_and_admin_invite(browser, app_origin, sandbox):
 def test_first_password_setup_and_change_revocation(browser, app_origin, sandbox):
     page = new_page(browser, app_origin, True)
     try:
-        page.goto(app_origin + "/forgot-password")
+        page.goto(app_origin + "/login")
+        assert page.get_by_text(
+            "First sign-in since the update?", exact=False
+        ).is_visible()
+        page.get_by_role("link", name="Set or reset password").click()
+        page.wait_for_url("**/forgot-password")
+        assert page.get_by_text("email the club has on file", exact=False).is_visible()
         page.get_by_label("Sign-in email").fill("user77@example.org")
         page.get_by_role("button", name="Email password link").click()
         page.get_by_text("Check your email").wait_for()
@@ -301,6 +307,10 @@ def test_first_password_setup_and_change_revocation(browser, app_origin, sandbox
         page.get_by_label("New password").fill(changed)
         page.get_by_role("button", name="Change password").click()
         page.wait_for_url("**/login?notice=password_updated")
+        assert (
+            page.get_by_text("First sign-in since the update?", exact=False).count()
+            == 0
+        )
         sign_in(page, app_origin, 77, changed)
         page.wait_for_url("**/home")
         assert (
