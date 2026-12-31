@@ -362,7 +362,8 @@ login addresses and removes legacy admin privileges. It sends no emails.
 Migration `0010_draft_fields` updates active drafts to use `line_items` and
 `receipt_id`. Members with the editor open must reload and review their drafts
 again. Saved details and files stay in place. Submitted claims and pending
-deliveries are unchanged.
+deliveries are unchanged. The previous worker cannot read the new email fields.
+Alembic blocks a manual downgrade while claims using those fields await delivery.
 
 Run **Build and Deploy to Production** manually from `main`. Use `prepare_only`
 to pull the exact image and validate Compose while the site stays online.
