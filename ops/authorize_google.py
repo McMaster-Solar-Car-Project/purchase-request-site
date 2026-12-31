@@ -13,8 +13,15 @@ from src.models.google_auth import DriveGrant, GmailGrant, GoogleGrant
 
 
 def authorize(
-    client: Path, project: str, email: str, service: str = "drive"
+    client: Path,
+    project: str,
+    email: str,
+    service: str = "drive",
+    *,
+    pick_folders: bool = False,
 ) -> GoogleGrant:
+    if pick_folders and service != "drive":
+        raise SystemExit("--pick-folders is only available for Drive.")
     model = {"drive": DriveGrant, "gmail": GmailGrant}[service]
     config = json.loads(client.read_bytes())["installed"]
     if config["project_id"] != project:
@@ -31,6 +38,16 @@ def authorize(
         scopes=list(model.scopes),
         autogenerate_code_verifier=True,
     )
+    # Google's desktop picker grants drive.file access to selected existing
+    # folders without requesting access to the rest of the club's Drive.
+    picker = {}
+    if pick_folders:
+        picker = {
+            "trigger_onepick": "true",
+            "allow_folder_selection": "true",
+            "allow_multiple": "true",
+            "mimetypes": "application/vnd.google-apps.folder",
+        }
     consent = flow.run_local_server(
         host="127.0.0.1",
         port=0,
@@ -40,6 +57,7 @@ def authorize(
         authorization_prompt_message=None,
         success_message="Return to the terminal to check the authorized account.",
         timeout_seconds=600,
+        **picker,
     )
     if not consent.refresh_token or set(consent.granted_scopes or []) != set(
         model.scopes
@@ -72,6 +90,11 @@ def authorize(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--service", choices=["drive", "gmail"], required=True)
+    parser.add_argument(
+        "--pick-folders",
+        action="store_true",
+        help="Select existing Drive folders during consent",
+    )
     parser.add_argument("--client", required=True, type=Path)
     parser.add_argument("--project", required=True)
     parser.add_argument("--email", required=True)
@@ -85,7 +108,13 @@ def main() -> None:
             "Choose a new output path. Existing grants are never overwritten."
         )
     try:
-        grant = authorize(args.client, args.project, args.email, args.service)
+        grant = authorize(
+            args.client,
+            args.project,
+            args.email,
+            args.service,
+            pick_folders=args.pick_folders,
+        )
         with args.output.open("x", encoding="utf-8") as output:
             output.write(grant.model_dump_json())
     except Exception as error:

@@ -137,14 +137,18 @@ class Plan:
         month = self.progress["month"]
         if not month:
             raise ReviewError("month unresolved")
-        yield "folder", DriveEntry(month, f"Reimbursement {job.reference}")
+        profile = job.profile
+        name = " ".join(profile["name"].split())
+        yield (
+            "folder",
+            DriveEntry(month, f"{name} - {local:%Y-%m-%d}", reference=job.reference),
+        )
         folder = self.progress["folder"]
         if not folder:
             raise ReviewError("folder unresolved")
         for doc in self.files:
             if doc.kind != "signature":
                 yield "file:" + doc.filename, DriveEntry(folder, doc.filename, doc)
-        profile = job.profile
         yield (
             "sheet",
             SheetRow(

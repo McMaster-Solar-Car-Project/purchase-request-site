@@ -93,7 +93,7 @@ class Fake:
         return (
             target.values[-1]
             if isinstance(target, SheetRow)
-            else (target.parent, target.name)
+            else (target.parent, target.reference or target.name)
         )
 
     def lookup(self, target):
@@ -270,6 +270,8 @@ def test_original_toronto_month_on_delayed_retry(queue, tmp_path, monkeypatch):
     expire(queue)
     run_once(remote)
     assert remote.writes[0].name == "March 2024"
+    assert remote.writes[1].name == "Test - 2024-03-31"
+    assert remote.writes[1].reference == ref
     assert remote.writes[-1].values[0] == "2024-03-31 23:59:59"
 
 
@@ -319,6 +321,10 @@ def test_parallel_batches_cannot_both_create_month(queue):
     with queue() as db:
         assert db.query(Reimbursement).filter_by(status="delivered").count() == 2
         assert len(available.writes) == 13
+        folders = db.query(DeliveryStep).filter_by(name="folder").all()
+        assert len({step.external_id for step in folders}) == 2
+        rows = [target for target in available.writes if isinstance(target, SheetRow)]
+        assert len({row.values[7] for row in rows}) == 2
 
 
 def test_only_one_writer_can_save_a_draft_revision(queue):

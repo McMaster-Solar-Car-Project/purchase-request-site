@@ -16,6 +16,7 @@ from src.core.settings import get_settings
 from src.db.models import Document
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
+ENTRY_FIELDS = "id,name,mimeType,sha256Checksum,appProperties"
 
 
 def _escape_drive_query_literal(value: str) -> str:
@@ -32,6 +33,7 @@ class DriveEntry:
     parent: str
     name: str
     document: Document | None = None
+    reference: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,11 @@ type Target = DriveEntry | SheetRow
 def _verify_entry(entry: DriveEntry, result: dict) -> str:
     if not result.get("id") or result.get("name") != entry.name:
         raise ReviewError("invalid Drive result")
+    if (
+        entry.reference
+        and result.get("appProperties", {}).get("reimbursement") != entry.reference
+    ):
+        raise ReviewError("Drive reimbursement mismatch")
     if entry.document is None:
         if result.get("mimeType") != FOLDER_MIME:
             raise ReviewError("expected a folder")
@@ -182,11 +189,17 @@ class Finance:
             return f"'{target.tab}'!A{row_number}:H{row_number}"
 
         self.check_drive()
-        name = _escape_drive_query_literal(target.name)
+        # Drive allows identical names. Only a private claim reference identifies
+        # a submission folder, even when the same member submits twice in one day.
+        if target.reference:
+            ref = _escape_drive_query_literal(target.reference)
+            match = f"appProperties has {{ key='reimbursement' and value='{ref}' }}"
+        else:
+            match = f"name='{_escape_drive_query_literal(target.name)}'"
         parent = _escape_drive_query_literal(target.parent)
         result = self.files.list(
-            q=f"name='{name}' and '{parent}' in parents and trashed=false",
-            fields="nextPageToken,incompleteSearch,files(id,name,mimeType,sha256Checksum)",
+            q=f"{match} and '{parent}' in parents and trashed=false",
+            fields=f"nextPageToken,incompleteSearch,files({ENTRY_FIELDS})",
             supportsAllDrives=True,
             includeItemsFromAllDrives=True,
         ).execute(num_retries=0)
@@ -222,6 +235,8 @@ class Finance:
         media = None
         if target.document is None:
             metadata["mimeType"] = FOLDER_MIME
+            if target.reference:
+                metadata["appProperties"] = {"reimbursement": target.reference}
         else:
             if content is None:
                 raise ReviewError("missing file")
@@ -234,6 +249,6 @@ class Finance:
             body=metadata,
             media_body=media,
             supportsAllDrives=True,
-            fields="id,name,mimeType,sha256Checksum",
+            fields=ENTRY_FIELDS,
         ).execute(num_retries=0)
         return _verify_entry(target, result)
