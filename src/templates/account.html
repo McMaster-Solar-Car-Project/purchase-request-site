@@ -11,6 +11,10 @@
             <header>
                 {% if not account %}<p class="eyebrow">McMaster Solar Car</p>{% endif %}
                 <h1>{{ "Account settings" if account else "Purchase requests" }}</h1>
+                {% if not account %}
+                {% if not notice %}<p class="subtitle">First sign-in since the update? You’ll need a new password.</p>{% endif %}
+                <a class="auth-link" href="/forgot-password{% if email_value %}?email={{ email_value | urlencode }}{% endif %}">Set or reset password</a>
+                {% endif %}
             </header>
             {% if notice %}{{ notice_banner(notice, "success") }}{% endif %}
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -36,7 +40,7 @@
             {% endif %}
             {% if error %}<p id="auth-status" role="alert">{{ error }}</p>{% endif %}
             <button type="submit" class="button button--primary">{{ "Change password" if account else "Sign in" }}</button>
-            <a class="auth-link" href="/forgot-password{% if email_value %}?email={{ email_value | urlencode }}{% endif %}">{{ "Email a reset link" if account else "Set or reset password" }}</a>
+            {% if account %}<a class="auth-link" href="/forgot-password?email={{ email_value | urlencode }}">Email a reset link</a>{% endif %}
         </form>
         {% if account %}<a class="auth-link" href="/home">Back to home</a>{% endif %}
         <a class="auth-link" href="https://solar-car-purchase-requests.web.app/privacy" rel="noreferrer">Privacy policy</a>

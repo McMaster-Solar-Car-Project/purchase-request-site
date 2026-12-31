@@ -30,8 +30,8 @@
 
     <section class="admin-stats" aria-label="Directory summary">
         <div class="app-card stat-card"><small>Total</small><strong>{{ counts.total }}</strong></div>
-        <div class="app-card stat-card"><small>Active</small><strong>{{ counts.active }}</strong></div>
-        <div class="app-card stat-card"><small>Invited</small><strong>{{ counts.invited }}</strong></div>
+        <div class="app-card stat-card"><small>Password set</small><strong>{{ counts.active }}</strong></div>
+        <div class="app-card stat-card"><small>Needs password</small><strong>{{ counts.invited }}</strong></div>
         <div class="app-card stat-card"><small>Disabled</small><strong>{{ counts.disabled }}</strong></div>
     </section>
 
@@ -39,7 +39,7 @@
         <div>
             <h2>Invite members</h2>
             <p class="muted-copy">
-                Add up to 50 new members, one address per line. For returning members, find their profile below and check the sign-in address before enabling access.
+                Add up to 50 new members, one address per line. Members marked “Needs password” already have access. They can choose “Set or reset password” on the sign-in page.
             </p>
         </div>
         <form method="post" action="/admin/members/invite" class="admin-invite-form">
@@ -68,7 +68,7 @@
             <div class="admin-member-info">
                 <div class="admin-member-title">
                     <h3>{{ m.name or "Profile incomplete" }}</h3>
-                    <span class="pill pill--{{ m.status }}">{{ m.status | title }}</span>
+                    <span class="pill pill--{{ m.status }}">{{ "Needs password" if m.status == "invited" else m.status | title }}</span>
                     {% if m.role == "admin" %}<span class="pill pill--admin">Admin</span>{% endif %}
                 </div>
                 <p class="admin-member-meta">
@@ -95,7 +95,7 @@
                 {% if m.enabled and m.login_email and mail_enabled %}
                 <form method="post" action="/admin/members/{{ m.id }}/reset-link">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <button type="submit" class="button button--secondary">{{ "Email reset link" if m.has_password else "Resend invitation" }}</button>
+                    <button type="submit" class="button button--secondary">{{ "Email reset link" if m.has_password else "Resend invitation" if m.pending_email else "Send invitation" }}</button>
                 </form>
                 {% endif %}
                 {% if not m.is_self and m.login_email %}
