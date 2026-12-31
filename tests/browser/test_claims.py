@@ -17,19 +17,19 @@ DRAFT_WRITE = re.compile(r"/api/drafts/[a-f0-9-]{36}$")
 SEED = """
 import os
 from base64 import b64decode
-from src.db.schema import SessionLocal, User
+from src.db.schema import SessionLocal, Member
 from sqlalchemy import text
 from src.services.accounts import hash_password
 
 assert os.environ['DATABASE_URL']=='postgresql://postgres@postgres/postgres'
 encoded = hash_password('LocalOnly123!')
 with SessionLocal.begin() as db:
-    db.add(User(id=6, name="Disabled", email="user6@example.org", personal_email="payments@example.org", login_email="user6@example.org", password_hash=encoded, team="Firmware", address="123 Test Street", enabled=False))
-    db.add(User(id=5, name="", email="", personal_email="", login_email="user5@example.org", password_hash=encoded, team="", address="", enabled=True, role="admin"))
-    db.add(User(id=77, name="Original", email="finance@example.org", personal_email="etransfer@example.org", login_email="user77@example.org", password_hash=None, address="123 Test Street", team="Test", enabled=True))
+    db.add(Member(id=6, name="Disabled", contact_email="user6@example.org", etransfer_email="payments@example.org", login_email="user6@example.org", password_hash=encoded, team="Firmware", address="123 Test Street", enabled=False))
+    db.add(Member(id=5, name="", contact_email="", etransfer_email="", login_email="user5@example.org", password_hash=encoded, team="", address="", enabled=True, role="admin"))
+    db.add(Member(id=77, name="Original", contact_email="finance@example.org", etransfer_email="etransfer@example.org", login_email="user77@example.org", password_hash=None, address="123 Test Street", team="Test", enabled=True))
     for i in (1, 2, 3, 4, 7, 8):
         email = f'user{i}@example.org'
-        db.add(User(id=i, name=f'Member {i}', email=email, personal_email='payments@example.org', login_email=email, password_hash=encoded, team='Firmware', address='123 Test Street', enabled=True,
+        db.add(Member(id=i, name=f'Member {i}', contact_email=email, etransfer_email='payments@example.org', login_email=email, password_hash=encoded, team='Firmware', address='123 Test Street', enabled=True,
             signature_data=b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yY6kAAAAASUVORK5CYII='),
             void_cheque=b'%PDF-private'))
     db.flush()
@@ -363,14 +363,14 @@ def saved(page):
 
 
 def receipt(page, number):
-    return page.locator(".purchase").nth(number - 1)
+    return page.locator(".receipt").nth(number - 1)
 
 
 def add(page):
     page.locator("#add").click()
-    page.locator(".purchase").last.locator("[data-field=vendor_name]").wait_for()
+    page.locator(".receipt").last.locator("[data-field=vendor_name]").wait_for()
     saved(page)
-    return page.locator(".purchase").last
+    return page.locator(".receipt").last
 
 
 def select_file(card, kind="receipt", data=b"%PDF-test", name="photo.pdf"):
@@ -408,7 +408,7 @@ def submit(page):
     )
     amount = page.locator("#review-total").inner_text()
     page.locator("#submit").click()
-    page.wait_for_url("**/success?submission_id=*")
+    page.wait_for_url("**/success?draft_id=*")
     assert page.get_by_role("heading", name=amount).is_visible()
     assert page.get_by_text("Queued for delivery to Finance").is_visible()
     assert "reference" not in page.locator("main").inner_text().lower()
@@ -426,7 +426,7 @@ def test_stale_tab_review_and_previous_report(
     browser, app_origin, tmp_path, other_member
 ):
     phone = device(browser, app_origin, 1, True)
-    assert phone.locator(".purchase").count() == 0
+    assert phone.locator(".receipt").count() == 0
     assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
     phone.locator("#add").focus()
     phone.keyboard.press("Enter")
@@ -485,7 +485,7 @@ def test_stale_tab_review_and_previous_report(
     edited = first.locator("[data-field=usage]")
     assert edited.input_value() == "Laptop purpose" and not edited.is_editable()
     assert (
-        phone.request.get(current).json()["invoices"][0]["items"][0]["usage"]
+        phone.request.get(current).json()["receipts"][0]["line_items"][0]["usage"]
         == "Display"
     )
     laptop.once("dialog", lambda dialog: dialog.dismiss())
@@ -510,7 +510,7 @@ def test_stale_tab_review_and_previous_report(
     laptop.get_by_role("button", name="Sign out").click()
     laptop.wait_for_url("**/login")
     login(laptop, app_origin, 1)
-    assert not laptop.locator(".purchase").count()
+    assert not laptop.locator(".receipt").count()
     card = add(laptop)
     details(card, "Later shop", "120")
     attach(card)
@@ -534,7 +534,7 @@ def test_stale_tab_review_and_previous_report(
     assert workbook["Receipt2"]["F62"].value == 145.25
     workbook.close()
     outsider = other_member
-    outsider.goto(app_origin + "/submissions")
+    outsider.goto(app_origin + "/claims")
     assert report not in outsider.content()
     assert outsider.request.get(app_origin + report).status == 404
     for page in (phone, laptop):
@@ -570,7 +570,7 @@ def test_committed_draft_writes_with_lost_responses(browser, app_origin):
         card = receipt(page, 1)
         vendor = card.locator("[data-field=vendor_name]")
         draft = confirm(DRAFT_WRITE, lambda: vendor.fill("New vendor"))
-        assert draft["invoices"][0]["vendor_name"] == "New vendor"
+        assert draft["receipts"][0]["vendor_name"] == "New vendor"
         draft = confirm("**/attachments/receipt", lambda: select_file(card))
         assert card.locator(".saved-file a").first.inner_text() == "photo.pdf"
         assert len(draft["attachments"]) == 1
@@ -585,14 +585,14 @@ def test_committed_draft_writes_with_lost_responses(browser, app_origin):
         )
         assert not card.locator(".saved-file a").first.is_visible()
         confirm(DRAFT_WRITE, card.locator("[data-action=add-line]").click)
-        assert card.locator(".purchase-line").count() == 2
+        assert card.locator(".line-item").count() == 2
         page.once("dialog", lambda dialog: dialog.accept())
         confirm(DRAFT_WRITE, card.locator("[data-action=remove-line]").last.click)
-        assert card.locator(".purchase-line").count() == 1
+        assert card.locator(".line-item").count() == 1
         confirm(DRAFT_WRITE, page.locator("#add").click)
         page.once("dialog", lambda dialog: dialog.accept())
         confirm(DRAFT_WRITE, receipt(page, 2).locator("[data-action=remove]").click)
-        assert page.locator(".purchase").count() == 1
+        assert page.locator(".receipt").count() == 1
         page.route(DRAFT_WRITE, lose, times=1)
         page.once("dialog", lambda dialog: dialog.accept())
         page.locator("#discard").click()
@@ -623,7 +623,7 @@ def test_lost_response_keeps_new_typing_and_detects_a_real_conflict(
         saved(page)
         current = app_origin + "/api/drafts/current"
         draft = page.request.get(current).json()
-        assert draft["invoices"][0]["vendor_name"] == "Newer edit"
+        assert draft["receipts"][0]["vendor_name"] == "Newer edit"
         assert draft["revision"] == 3
         page.route(DRAFT_WRITE, lambda route: route.abort(), times=1)
         vendor.fill("Unsaved here")
@@ -639,7 +639,7 @@ def test_lost_response_keeps_new_typing_and_detects_a_real_conflict(
         page.locator("#latest").wait_for()
         assert vendor.input_value() == "Unsaved here"
         assert (
-            page.request.get(current).json()["invoices"][0]["vendor_name"]
+            page.request.get(current).json()["receipts"][0]["vendor_name"]
             == "Other device"
         )
     finally:
@@ -690,15 +690,15 @@ def test_lost_responses_and_upload_recovery(browser, app_origin):
     page.locator("#empty").wait_for()
     page.reload()
     ready(page)
-    assert page.locator(".purchase").count() == 0
+    assert page.locator(".receipt").count() == 0
     card = add(page)
     card.locator("[data-action=add-line]").press("Enter")
     page.wait_for_function(
-        "document.querySelectorAll('.purchase-line').length===2 && document.activeElement.dataset.field==='name'"
+        "document.querySelectorAll('.line-item').length===2 && document.activeElement.dataset.field==='name'"
     )
     page.once("dialog", lambda dialog: dialog.accept())
     card.locator("[data-action=remove-line]").last.press("Enter")
-    page.wait_for_function("document.querySelectorAll('.purchase-line').length===1")
+    page.wait_for_function("document.querySelectorAll('.line-item').length===1")
     ready(page)
     page.route(DRAFT_WRITE, lambda route: route.fulfill(status=503), times=1)
     details(card, "Final shop", "124")
@@ -716,7 +716,7 @@ def test_lost_responses_and_upload_recovery(browser, app_origin):
     page.locator("#review").click()
     page.locator("#submit").click()
     page.locator("#retry").click()
-    page.wait_for_url("**/success?submission_id=*")
+    page.wait_for_url("**/success?draft_id=*")
     page.get_by_role("link", name="Claim history").click()
     assert page.locator(".history-row").count() == 1
     page.context.close()
@@ -748,7 +748,7 @@ def test_receipt_shortcuts_and_navigation_save(browser, app_origin):
         assert vendor.evaluate("el => el === document.activeElement")
         vendor.fill("Updated parts")
         page.get_by_role("link", name="Claim history").click()
-        page.wait_for_url("**/submissions")
+        page.wait_for_url("**/claims")
         page.get_by_role("link", name="Current draft").click()
         ready(page)
         second.locator("summary").press("Enter")

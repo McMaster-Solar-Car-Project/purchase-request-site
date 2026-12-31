@@ -12,11 +12,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.datastructures import UploadFile
 
-from src.db.models import ClaimDraft, User
+from src.db.models import ClaimDraft, Member
 from src.models.drafts import Attachment, DraftContents, FileSpec, snapshot
-from src.models.user_service import is_user_profile_complete
+from src.services.claim_tracking import accepted_claim, previously_submitted
 from src.services.draft_files import _lock_reference, stage
-from src.services.submission_tracking import accepted_batch, previously_submitted
+from src.services.profiles import is_profile_complete
 
 CONFLICT = "This draft changed. Check the saved version before continuing."
 
@@ -30,7 +30,7 @@ class Write:
 
 
 def active(db: Session, owner: int) -> ClaimDraft | None:
-    return db.scalar(select(ClaimDraft).filter_by(user_id=owner, state="active"))
+    return db.scalar(select(ClaimDraft).filter_by(member_id=owner, state="active"))
 
 
 def find(values: list[dict], ident: str) -> dict:
@@ -58,16 +58,16 @@ def locked(db: Session, owner: int, key: str, revision: int) -> ClaimDraft:
     return _check_revision(_load(db, owner, key), revision)
 
 
-def _create(db: Session, owner: int, key: str, user: User | None) -> ClaimDraft:
-    if not user or not user.enabled or not is_user_profile_complete(user):
+def _create(db: Session, owner: int, key: str, member: Member | None) -> ClaimDraft:
+    if not member or not member.enabled or not is_profile_complete(member):
         raise HTTPException(422, "Complete your profile first.")
-    if accepted_batch(db, owner, key) or previously_submitted(db, owner, key):
-        raise HTTPException(409, "This batch was submitted or needs review.")
+    if accepted_claim(db, owner, key) or previously_submitted(db, owner, key):
+        raise HTTPException(409, "This claim was submitted or needs review.")
     if active(db, owner):
         raise HTTPException(409, CONFLICT)
     _lock_reference(db, key)
     draft = ClaimDraft(
-        user_id=owner, id=key, revision=0, state="active", attachments=[]
+        member_id=owner, id=key, revision=0, state="active", attachments=[]
     )
     db.add(draft)
     return draft
@@ -113,12 +113,12 @@ def _save_attachment(
     change: Attachment,
     upload: UploadFile | None,
 ) -> dict:
-    invoice = str(change.invoice_id)
-    find(draft.invoices, invoice)
+    receipt = str(change.receipt_id)
+    find(draft.receipts, receipt)
     files = [
         doc
         for doc in draft.attachments
-        if doc["invoice_id"] != invoice or doc["kind"] != change.kind
+        if doc["receipt_id"] != receipt or doc["kind"] != change.kind
     ]
     if not isinstance(change, FileSpec):
         if len(files) == len(draft.attachments):
@@ -148,7 +148,8 @@ def save(
 ) -> dict:
     """Apply one edit or confirm an exact retry of the latest committed revision."""
     owner, key = write.owner, write.key
-    payload = change.model_dump(mode="json") if change else None
+    # Keep the original wire keys in the digest so retries survive upgrades.
+    payload = change.model_dump(mode="json", by_alias=True) if change else None
     # FileSpec includes the size and checksum verified by stage().
     identity = [payload, upload.filename, upload.content_type] if upload else payload
     operation = {
@@ -160,26 +161,25 @@ def save(
 
     creating = write.revision == 0 and isinstance(change, DraftContents)
     # Serialize first saves for a member before checking for a concurrent creation.
-    user = db.get(User, owner, with_for_update=True) if creating else None
+    member = db.get(Member, owner, with_for_update=True) if creating else None
     draft = _load(db, owner, key)
     if replay := _replay(db, draft, write, operation):
         return replay
 
     if creating and draft is None:
-        draft = _create(db, owner, key, user)
+        draft = _create(db, owner, key, member)
     else:
         draft = _check_revision(draft, write.revision)
 
     if change is None:
         draft.state = "discarded"
-        draft.invoices = []
+        draft.receipts = []
         draft.attachments = []
     elif isinstance(change, DraftContents):
-        assert payload is not None
-        draft.invoices = payload["invoices"]
-        retained = {p["id"] for p in draft.invoices}
+        draft.receipts = change.model_dump(mode="json")["receipts"]
+        retained = {p["id"] for p in draft.receipts}
         draft.attachments = [
-            doc for doc in draft.attachments if doc["invoice_id"] in retained
+            doc for doc in draft.attachments if doc["receipt_id"] in retained
         ]
     else:
         return _save_attachment(db, draft, write, operation, change, upload)

@@ -7,20 +7,20 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from src import workbooks
-from src.models.submissions import Invoice, SubmissionLineItem
-from src.models.user_info import SubmissionUserInfo
+from src.models.claims import LineItem, Receipt
+from src.models.profiles import ClaimProfile
 from src.workbooks import ExpenseLayout, PurchaseLayout
 
 
-def _make_form(price: str = "1", **overrides) -> Invoice:
-    return Invoice.model_validate(
+def _make_receipt(price: str = "1", **overrides) -> Receipt:
+    return Receipt.model_validate(
         {
-            "form_number": 1,
+            "number": 1,
             "vendor_name": "Vendor",
             "purchase_date": date(2024, 1, 15),
             "is_usd": False,
-            "items": [
-                SubmissionLineItem(
+            "line_items": [
+                LineItem(
                     name="Item", usage="Test", quantity=1, unit_price=Decimal(price)
                 )
             ],
@@ -29,19 +29,19 @@ def _make_form(price: str = "1", **overrides) -> Invoice:
     )
 
 
-def _make_user_info() -> SubmissionUserInfo:
-    return SubmissionUserInfo(
+def _make_profile() -> ClaimProfile:
+    return ClaimProfile(
         name="Test User",
-        email="test@example.com",
-        e_transfer_email="transfer@example.com",
+        contact_email="test@example.com",
+        etransfer_email="transfer@example.com",
         address="123 Main St",
         team="Software",
     )
 
 
-def _make_items(count: int) -> list[SubmissionLineItem]:
+def _make_items(count: int) -> list[LineItem]:
     return [
-        SubmissionLineItem(
+        LineItem(
             name=f"Item {item_number}",
             usage=f"Usage {item_number}",
             quantity=item_number,
@@ -67,8 +67,8 @@ def test_populate_expense_rows_supports_cad_and_usd() -> None:
     ws = wb.active
 
     submitted_forms = [
-        _make_form(
-            form_number=1,
+        _make_receipt(
+            number=1,
             vendor_name="CAD Vendor",
             purchase_date=date(2024, 1, 15),
             is_usd=False,
@@ -76,8 +76,8 @@ def test_populate_expense_rows_supports_cad_and_usd() -> None:
             discount_amount=20.0,
             hst_gst_amount=13.0,
         ),
-        _make_form(
-            form_number=2,
+        _make_receipt(
+            number=2,
             vendor_name="USD Vendor",
             purchase_date=date(2024, 2, 20),
             is_usd=True,
@@ -134,10 +134,10 @@ def test_create_purchase_request_supports_fifty_item_template_rows(
 
     items = _make_items(item_count)
     output = workbooks.create_purchase_request(
-        _make_user_info(),
+        _make_profile(),
         [
-            _make_form(
-                items=items,
+            _make_receipt(
+                line_items=items,
                 discount_amount=20.0,
                 hst_gst_amount=16.25,
                 shipping_amount=10.0,
@@ -193,16 +193,16 @@ def test_create_purchase_request_deletes_unsubmitted_receipt_sheets(
     )
 
     output = workbooks.create_purchase_request(
-        _make_user_info(),
+        _make_profile(),
         [
-            _make_form(
-                form_number=1,
+            _make_receipt(
+                number=1,
                 vendor_name="First Vendor",
                 price="125",
                 discount_amount=20.0,
             ),
-            _make_form(
-                form_number=3,
+            _make_receipt(
+                number=3,
                 vendor_name="Third Vendor",
                 paid_cad=110,
                 is_usd=True,
@@ -239,10 +239,10 @@ def test_create_purchase_request_populates_receipt25_and_removes_unused_sheets(
     )
 
     output = workbooks.create_purchase_request(
-        _make_user_info(),
+        _make_profile(),
         [
-            _make_form(
-                form_number=25,
+            _make_receipt(
+                number=25,
                 vendor_name="Vendor 25",
                 price="200",
                 hst_gst_amount=26.0,
@@ -317,18 +317,16 @@ def test_create_expense_report_supports_twenty_five_rows_and_hides_unused(
     )
 
     submitted_forms = [
-        _make_form(
-            form_number=form_number,
-            vendor_name=f"Vendor {form_number}",
-            price=str(100 + form_number),
+        _make_receipt(
+            number=number,
+            vendor_name=f"Vendor {number}",
+            price=str(100 + number),
             hst_gst_amount=13.0,
         )
-        for form_number in range(1, form_count + 1)
+        for number in range(1, form_count + 1)
     ]
 
-    output = workbooks.create_expense_report(
-        _make_user_info(), submitted_forms, tmp_path
-    )
+    output = workbooks.create_expense_report(_make_profile(), submitted_forms, tmp_path)
     assert output.parent == tmp_path and output.name.endswith(
         "-ExpenseReport-TestUser.xlsx"
     )
@@ -372,14 +370,14 @@ def test_workbook_failure_propagates_and_removes_partial_file(
     monkeypatch.setattr(workbooks, "insert_signature_at_cell", lambda *_: True)
     monkeypatch.setattr(Workbook, "save", partial_save)
     with pytest.raises(OSError, match="Cannot save"):
-        writer(_make_user_info(), [_make_form()], tmp_path)
+        writer(_make_profile(), [_make_receipt()], tmp_path)
     assert not list(tmp_path.iterdir())
 
 
 def test_writers_keep_decimal_values_until_serialization():
-    receipt = _make_form("100.005")
+    receipt = _make_receipt("100.005")
     book = Workbook()
-    workbooks._write_receipt(book.active, _make_user_info(), receipt)
+    workbooks._write_receipt(book.active, _make_profile(), receipt)
     for cell in ("E9", "F9", "F59", "F62"):
         assert isinstance(book.active[cell].value, Decimal)
     assert book.active["F62"].value == Decimal("100.01")

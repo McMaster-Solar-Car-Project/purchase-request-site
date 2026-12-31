@@ -1,9 +1,4 @@
-"""Shared Pydantic models for purchase request submissions.
-
-These models represent a validated submission payload used across the
-dashboard router, data processing (Excel generation), Google Drive/Sheets
-clients, and tests.
-"""
+"""Validated receipts and line items shared by review, acceptance and workbooks."""
 
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -14,8 +9,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_valida
 from src.core.business_time import business_time
 
 
-class SubmissionError(Exception):
-    """A batch that can be corrected and retried before delivery."""
+class ClaimError(Exception):
+    """A claim that can be corrected and retried before delivery."""
 
     def __init__(self, error_code: str, message: str) -> None:
         super().__init__(message)
@@ -38,7 +33,7 @@ NonNegDecimal = Annotated[
 PositiveInt = Annotated[int, BeforeValidator(_blank_to_zero), Field(gt=0)]
 
 
-class SubmissionLineItem(BaseModel):
+class LineItem(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     name: str = Field(min_length=1)
@@ -51,24 +46,24 @@ class SubmissionLineItem(BaseModel):
         return self.unit_price * self.quantity
 
 
-class Invoice(BaseModel):
+class Receipt(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    form_number: int = Field(ge=1)
+    number: int = Field(ge=1, serialization_alias="form_number")
     vendor_name: str = Field(min_length=1)
     purchase_date: date
     is_usd: bool
-    items: list[SubmissionLineItem] = Field(min_length=1)
+    line_items: list[LineItem] = Field(min_length=1, serialization_alias="items")
     discount_amount: NonNegDecimal = Decimal(0)
     hst_gst_amount: NonNegDecimal = Decimal(0)
     shipping_amount: NonNegDecimal = Decimal(0)
     us_additional_fees: NonNegDecimal = Decimal(0)
-    paid_cad: NonNegDecimal = Decimal(0)  # Actual bank charge for a USD invoice.
+    paid_cad: NonNegDecimal = Decimal(0)  # Actual bank charge for a USD receipt.
 
     @property
     def subtotal_amount(self) -> Decimal:
         """Keep fractional cents until all charges and discounts are included."""
-        return sum((item.total for item in self.items), start=Decimal(0))
+        return sum((item.total for item in self.line_items), start=Decimal(0))
 
     @property
     def total_cad_amount(self) -> Decimal:
@@ -108,18 +103,16 @@ class Invoice(BaseModel):
         return self.paid_cad / self.us_total
 
 
-def check_amounts(invoice: Invoice) -> None:
-    number = invoice.form_number
+def check_amounts(receipt: Receipt) -> None:
+    number = receipt.number
     # Calculated subtotals have the same eight whole digits as posted money fields.
-    if invoice.subtotal_amount >= Decimal("100000000"):
-        raise SubmissionError(
-            "invalid_submission", f"Invoice {number} subtotal is too large"
+    if receipt.subtotal_amount >= Decimal("100000000"):
+        raise ClaimError(
+            "invalid_submission", f"Receipt {number} subtotal is too large"
         )
-    if invoice.is_usd and invoice.paid_cad <= 0:
-        raise SubmissionError(
-            "missing_cad_amount", f"Invoice {number} needs its Canadian amount"
+    if receipt.is_usd and receipt.paid_cad <= 0:
+        raise ClaimError(
+            "missing_cad_amount", f"Receipt {number} needs its Canadian amount"
         )
-    if invoice.is_usd and invoice.us_total <= 0:
-        raise SubmissionError(
-            "zero_usd_total", f"Invoice {number} has a zero USD total"
-        )
+    if receipt.is_usd and receipt.us_total <= 0:
+        raise ClaimError("zero_usd_total", f"Receipt {number} has a zero USD total")

@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from src import accounts as operator
-from src.db.models import AuthToken, Reimbursement, User, UserSession
+from src.db.models import AuthToken, Claim, Member, MemberSession
 from src.services import accounts, reset_email
 from tests.conftest import TEST_PASSWORD
 
@@ -53,7 +53,7 @@ def test_login_logout_rotation_and_stale_cookie(site, caplog):
     assert client.get("/api/drafts/current").status_code == 401
     assert TEST_PASSWORD not in caplog.text
     with sessions() as db:
-        assert db.query(UserSession).count() == 0
+        assert db.query(MemberSession).count() == 0
 
 
 def test_invalid_credentials_clear_previous_session(site):
@@ -77,8 +77,8 @@ def test_invalid_credentials_clear_previous_session(site):
 def test_disabled_or_uninitialized_account_cannot_sign_in(site):
     client, sessions = site
     with sessions.begin() as db:
-        db.get(User, 1).enabled = False
-        db.get(User, 2).password_hash = None
+        db.get(Member, 1).enabled = False
+        db.get(Member, 2).password_hash = None
     assert login(client, "user1@example.com").status_code == 401
     assert login(client, "user2@example.com").status_code == 401
     assert login(client, "unknown@example.com").status_code == 401
@@ -148,7 +148,7 @@ def test_change_password_revokes_all_sessions(site):
     assert ok.headers["location"] == "/login?notice=password_updated"
     assert client.get("/home").headers["location"] == "/login"
     with sessions() as db:
-        assert db.query(UserSession).count() == 0
+        assert db.query(MemberSession).count() == 0
         assert accounts.load_session(db, other_sid, other_csrf) is None
     assert login(client, password=TEST_PASSWORD).status_code == 401
     assert login(client, password="NewPassword123!").status_code == 303
@@ -158,7 +158,7 @@ def test_invite_and_reset_token_safe_on_get_and_single_use_on_post(site):
     client, sessions = site
     with sessions.begin() as db:
         user, token = accounts.invite_member(db, "NewMember@Example.org")
-        user_id = user.id
+        member_id = user.id
 
     # Repeated GETs (e.g. Microsoft Safe Links scanners) must not burn the token.
     for _ in range(3):
@@ -188,7 +188,7 @@ def test_invite_and_reset_token_safe_on_get_and_single_use_on_post(site):
         },
     )
     assert redeem.status_code == 303 and redeem.headers["location"] == "/home"
-    assert client.get("/api/drafts/current").json()["owner"] == user_id
+    assert client.get("/api/drafts/current").json()["owner"] == member_id
 
     # Second GET or POST with the same token fails.
     assert client.get(f"/set-password?token={token}").status_code == 400
@@ -230,7 +230,7 @@ def test_password_reset_gmail_and_rate_limits(site, outbox, caplog):
     sent = outbox
     # Disabled and unknown emails still return 202 without sending.
     with sessions.begin() as db:
-        db.get(User, 2).enabled = False
+        db.get(Member, 2).enabled = False
     for addr in ("unknown@example.com", "user2@example.com"):
         resp = client.post(
             "/password-reset",
@@ -282,7 +282,7 @@ def test_admin_requires_admin_role(site):
     assert client.get("/admin/deliveries").status_code == 403
 
     with sessions.begin() as db:
-        db.get(User, 1).role = "admin"
+        db.get(Member, 1).role = "admin"
     assert client.get("/admin/members").status_code == 200
     assert "Admin dashboard" in client.get("/home").text
 
@@ -290,8 +290,8 @@ def test_admin_requires_admin_role(site):
 def test_enabled_member_needs_no_invitation_to_request_first_password(site, outbox):
     client, sessions = site
     with sessions.begin() as db:
-        db.get(User, 1).role = "admin"
-        db.get(User, 2).password_hash = None
+        db.get(Member, 1).role = "admin"
+        db.get(Member, 2).password_hash = None
     assert login(client).status_code == 303
     directory = client.get("/admin/members?q=user2")
     assert "Needs password" in directory.text
@@ -307,14 +307,14 @@ def test_enabled_member_needs_no_invitation_to_request_first_password(site, outb
     outbox.assert_called_once()
     assert outbox.call_args.args[0] == "user2@example.com"
     with sessions() as db:
-        link = db.scalars(select(AuthToken).where(AuthToken.user_id == 2)).one()
+        link = db.scalars(select(AuthToken).where(AuthToken.member_id == 2)).one()
         assert link.purpose == "invite"
 
 
 def test_admin_member_lifecycle_and_last_admin_guard(site, outbox):
     client, sessions = site
     with sessions.begin() as db:
-        db.get(User, 1).role = "admin"
+        db.get(Member, 1).role = "admin"
     assert login(client, "user1@example.com").status_code == 303
 
     # Mail is delivered to each recipient without disclosing the link to the officer.
@@ -357,7 +357,7 @@ def test_admin_member_lifecycle_and_last_admin_guard(site, outbox):
         data={"csrf_token": csrf(client, "/admin/members"), "enabled": "false"},
     )
     with sessions() as db:
-        assert not db.get(User, 2).enabled
+        assert not db.get(Member, 2).enabled
         assert accounts.load_session(db, sid2, other_csrf) is None
 
     # Re-enabling the member must not revive their old session.
@@ -366,7 +366,7 @@ def test_admin_member_lifecycle_and_last_admin_guard(site, outbox):
         data={"csrf_token": csrf(client, "/admin/members"), "enabled": "true"},
     )
     with sessions() as db:
-        assert db.get(User, 2).enabled
+        assert db.get(Member, 2).enabled
         assert accounts.load_session(db, sid2, other_csrf) is None
     client.post(
         "/admin/members/2/reset-link",
@@ -385,7 +385,7 @@ def test_admin_member_lifecycle_and_last_admin_guard(site, outbox):
         == 404
     )
     with sessions() as db:
-        assert db.get(User, 2).login_email == "user2@example.com"
+        assert db.get(Member, 2).login_email == "user2@example.com"
 
 
 def test_admin_deliveries_view_and_resume(site, monkeypatch):
@@ -395,11 +395,11 @@ def test_admin_deliveries_view_and_resume(site, monkeypatch):
     ref = str(uuid4())
     now = datetime.now(UTC)
     with sessions.begin() as db:
-        db.get(User, 1).role = "admin"
+        db.get(Member, 1).role = "admin"
         db.add(
-            Reimbursement(
+            Claim(
                 reference=ref,
-                user_id=2,
+                member_id=2,
                 idempotency_key=str(uuid4()),
                 request_hash="a" * 64,
                 accepted_at=now,
@@ -429,8 +429,8 @@ def test_admin_deliveries_view_and_resume(site, monkeypatch):
     )
     assert resumed.status_code == 303
     with sessions() as db:
-        batch = db.get(Reimbursement, ref)
-        assert batch is not None and batch.status == "received"
+        claim = db.get(Claim, ref)
+        assert claim is not None and claim.status == "received"
 
 
 def test_cli_make_admin_invite_and_disable(site, monkeypatch, capsys, outbox):
@@ -440,7 +440,7 @@ def test_cli_make_admin_invite_and_disable(site, monkeypatch, capsys, outbox):
     monkeypatch.setattr("sys.argv", ["accounts", "make-admin", "user1@example.com"])
     operator.main()
     with sessions() as db:
-        assert db.get(User, 1).role == "admin"
+        assert db.get(Member, 1).role == "admin"
 
     monkeypatch.setattr("sys.argv", ["accounts", "invite-new", "cli@example.org"])
     operator.main()
@@ -451,7 +451,7 @@ def test_cli_make_admin_invite_and_disable(site, monkeypatch, capsys, outbox):
     monkeypatch.setattr("sys.argv", ["accounts", "disable", "2"])
     operator.main()
     with sessions() as db:
-        assert not db.get(User, 2).enabled
+        assert not db.get(Member, 2).enabled
 
 
 @pytest.mark.parametrize("event", ["password", "address", "disable", "promote"])
@@ -522,7 +522,7 @@ def test_reset_uses_trusted_origin_and_requires_fresh_login(site, outbox):
 def test_mail_outage_does_not_expose_link_or_break_login(site, outbox, caplog):
     client, sessions = site
     with sessions.begin() as db:
-        db.get(User, 1).role = "admin"
+        db.get(Member, 1).role = "admin"
     outbox.side_effect = OSError("Do not log provider payloads")
     assert login(client).status_code == 303
     client.post(
@@ -541,7 +541,7 @@ def test_mail_outage_does_not_expose_link_or_break_login(site, outbox, caplog):
     assert "/set-password?token=" not in caplog.text + page.text
     with sessions() as db:
         member = db.scalars(
-            select(User).where(User.login_email == "new@example.org")
+            select(Member).where(Member.login_email == "new@example.org")
         ).one()
         assert member.password_hash is None
     assert login(client).status_code == 303
@@ -550,8 +550,8 @@ def test_mail_outage_does_not_expose_link_or_break_login(site, outbox, caplog):
 def test_returning_member_requires_approval_and_retains_ownership(site, outbox):
     client, sessions = site
     with sessions.begin() as db:
-        db.get(User, 1).role = "admin"
-        returning = db.get(User, 2)
+        db.get(Member, 1).role = "admin"
+        returning = db.get(Member, 2)
         returning.enabled = False
         returning.login_email = "returning@example.org"
         returning.password_hash = None
@@ -591,16 +591,16 @@ def test_member_cannot_administer_accounts_or_deliveries(site, outbox):
         assert "Admin access required" in response.text
     outbox.assert_not_called()
     with sessions() as db:
-        assert db.get(User, 1).role == "member"
-        assert db.get(User, 2).enabled
-        assert db.query(User).count() == 2
+        assert db.get(Member, 1).role == "member"
+        assert db.get(Member, 2).enabled
+        assert db.query(Member).count() == 2
 
 
 def test_cli_bootstrap_requires_mailbox_control(site, outbox, monkeypatch, capsys):
     client, sessions = site
     monkeypatch.setattr(operator, "SessionLocal", sessions)
     with sessions.begin() as db:
-        officer = db.get(User, 1)
+        officer = db.get(Member, 1)
         officer.enabled = False
         officer.password_hash = None
 
@@ -620,7 +620,7 @@ def test_cli_bootstrap_requires_mailbox_control(site, outbox, monkeypatch, capsy
 def test_no_mail_does_not_create_stranded_accounts(site):
     client, sessions = site
     with sessions.begin() as db:
-        db.get(User, 1).role = "admin"
+        db.get(Member, 1).role = "admin"
     login(client)
     client.post(
         "/admin/members/invite",
@@ -631,13 +631,13 @@ def test_no_mail_does_not_create_stranded_accounts(site):
     )
     assert "No accounts created" in client.get("/admin/members").text
     with sessions() as db:
-        assert db.query(User).count() == 2
+        assert db.query(Member).count() == 2
 
 
 def test_large_skip_report_is_private_and_shown_once(site, outbox):
     client, sessions = site
     with sessions.begin() as db:
-        db.get(User, 1).role = "admin"
+        db.get(Member, 1).role = "admin"
     login(client)
     entries = ["bad<address>", "user2@example.com"] + [
         f"{'x' * 56}{index}@example.org" for index in range(48)
@@ -672,7 +672,7 @@ def test_large_skip_report_is_private_and_shown_once(site, outbox):
     assert page.text.count("An account with that sign-in email already exists.") == 49
     assert "Skipped invitations" not in client.get("/admin/members").text
     with sessions() as db:
-        assert db.scalars(select(UserSession)).one().skipped_invites is None
+        assert db.scalars(select(MemberSession)).one().skipped_invites is None
 
 
 def test_invite_batch_reuses_gmail_and_continues_after_one_failure(
@@ -685,7 +685,7 @@ def test_invite_batch_reuses_gmail_and_continues_after_one_failure(
 
     client, sessions = site
     with sessions.begin() as db:
-        db.get(User, 1).role = "admin"
+        db.get(Member, 1).role = "admin"
     grant = GmailGrant(
         email="club@example.org",
         client_id="client",
@@ -713,9 +713,9 @@ def test_invite_batch_reuses_gmail_and_continues_after_one_failure(
     assert "private payload" not in caplog.text
     with sessions() as db:
         assert db.execute(
-            select(User.login_email, AuthToken.sent_at.is_not(None))
+            select(Member.login_email, AuthToken.sent_at.is_not(None))
             .join(AuthToken)
-            .order_by(User.id)
+            .order_by(Member.id)
         ).all() == [
             ("one@example.org", True),
             ("two@example.org", False),

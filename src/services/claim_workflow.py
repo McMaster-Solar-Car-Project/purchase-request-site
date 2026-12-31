@@ -16,15 +16,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.core.settings import Settings, get_settings
-from src.db.models import ClaimDraft, Document, Receipt, ReceiptItem, Reimbursement
-from src.db.schema import SessionLocal, User
+from src.db.models import Claim, ClaimDraft, Document, LineItemRecord, ReceiptRecord
+from src.db.schema import Member, SessionLocal
+from src.models.claims import ClaimError, Receipt
 from src.models.drafts import validated_claim
-from src.models.submissions import Invoice, SubmissionError
-from src.models.user_info import SubmissionUserInfo
-from src.models.user_service import (
-    is_user_profile_complete,
-    save_signature_to_file,
-    save_void_cheque_to_file,
+from src.models.profiles import ClaimProfile
+from src.services.claim_tracking import (
+    accepted_claim,
+    claim_folder,
+    previously_submitted,
 )
 from src.services.draft_files import (
     UploadBudget,
@@ -34,10 +34,10 @@ from src.services.draft_files import (
     checksum,
     verified_file,
 )
-from src.services.submission_tracking import (
-    accepted_batch,
-    batch_folder,
-    previously_submitted,
+from src.services.profiles import (
+    is_profile_complete,
+    save_signature_to_file,
+    save_void_cheque_to_file,
 )
 from src.workbooks import create_expense_report, create_purchase_request
 
@@ -45,19 +45,9 @@ REVIEW_POLICY = "round-final-cad-per-receipt-half-up"
 
 
 def _safe_filename_component(value: str) -> str:
-    # Leave space for the invoice number and extension even for long vendor names.
+    # Leave space for the receipt number and extension even for long vendor names.
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._")
     return cleaned[:120] or "file"
-
-
-def _build_submission_user_info(user: User) -> SubmissionUserInfo:
-    return SubmissionUserInfo(
-        name=user.name,
-        email=user.email,
-        e_transfer_email=user.personal_email,
-        address=user.address,
-        team=user.team,
-    )
 
 
 @dataclass(frozen=True)
@@ -71,7 +61,7 @@ class DraftNotFoundError(Exception):
     """No draft with that ID belongs to this member."""
 
 
-class SubmissionConflictError(Exception):
+class ClaimConflictError(Exception):
     """This key already identifies different reviewed content."""
 
 
@@ -88,51 +78,51 @@ def _document(path: Path, ref: str, kind: str, number: int | None = None) -> Doc
 
 def _stage_uploads(
     draft: ClaimDraft,
-    invoices: list[Invoice],
+    receipts: list[Receipt],
     ref: str,
     folder: Path,
     settings: Settings,
 ) -> list[Document]:
     budget = UploadBudget(
-        settings.max_upload_file_bytes, settings.max_submission_upload_bytes
+        settings.max_upload_file_bytes, settings.max_claim_upload_bytes
     )
-    files = {(doc["invoice_id"], doc["kind"]): doc for doc in draft.attachments}
+    files = {(doc["receipt_id"], doc["kind"]): doc for doc in draft.attachments}
     documents = []
-    for purchase, invoice in zip(draft.invoices, invoices, strict=True):
-        number = invoice.form_number
-        vendor = _safe_filename_component(invoice.vendor_name)
+    for draft_receipt, receipt in zip(draft.receipts, receipts, strict=True):
+        number = receipt.number
+        vendor = _safe_filename_component(receipt.vendor_name)
         stems = {"receipt": f"{number}_{vendor}"}
-        if invoice.is_usd:
+        if receipt.is_usd:
             stems["proof"] = f"proof_of_payment_{number}"
         for kind, stem in stems.items():
-            source = files[purchase["id"], kind]
+            source = files[draft_receipt["id"], kind]
             with verified_file(draft, source).open("rb") as stream:
                 path = budget.save(stream, source["name"], source["type"], folder, stem)
             doc = _document(path, ref, kind, number)
             if doc.sha256 != source["sha256"] or doc.size != source["size"]:
-                raise SubmissionError("missing_attachment", "Check the saved file.")
+                raise ClaimError("missing_attachment", "Check the saved file.")
             documents.append(doc)
     return documents
 
 
 def _freeze_reports(
-    invoices: list[Invoice],
-    user: User,
-    profile: SubmissionUserInfo,
+    receipts: list[Receipt],
+    member: Member,
+    profile: ClaimProfile,
     ref: str,
     folder: Path,
     instant: datetime,
 ) -> list[Document]:
     signature = folder / "signature.png"
     cheque = folder / "void_cheque.pdf"
-    if not save_signature_to_file(user, str(signature)) or not save_void_cheque_to_file(
-        user, str(cheque)
-    ):
-        raise SubmissionError(
+    if not save_signature_to_file(
+        member, str(signature)
+    ) or not save_void_cheque_to_file(member, str(cheque)):
+        raise ClaimError(
             "profile_documents_failed", "Could not stage profile documents"
         )
-    purchase = create_purchase_request(profile, invoices, folder, accepted_at=instant)
-    expense = create_expense_report(profile, invoices, folder, accepted_at=instant)
+    purchase = create_purchase_request(profile, receipts, folder, accepted_at=instant)
+    expense = create_expense_report(profile, receipts, folder, accepted_at=instant)
     return [
         _document(signature, ref, "signature"),
         _document(cheque, ref, "cheque"),
@@ -141,10 +131,10 @@ def _freeze_reports(
     ]
 
 
-def _fingerprint(invoices: list[Invoice], uploads: list[Document]) -> str:
+def _fingerprint(receipts: list[Receipt], uploads: list[Document]) -> str:
     # Exclude the mutable profile, credentials, CSRF, and generated workbooks.
     payload = [
-        [invoice.model_dump(mode="json") for invoice in invoices],
+        [receipt.model_dump(mode="json", by_alias=True) for receipt in receipts],
         [(d.filename, d.sha256) for d in uploads],
     ]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -165,7 +155,7 @@ def clean_orphans(*, apply: bool = False) -> list[str]:
                 continue
             with SessionLocal.begin() as db:
                 _lock_reference(db, ref)
-                if db.get(Reimbursement, ref) is None:
+                if db.get(Claim, ref) is None:
                     removed.append(ref)
                     if apply:
                         shutil.rmtree(path)
@@ -174,69 +164,68 @@ def clean_orphans(*, apply: bool = False) -> list[str]:
 
 def _publish(
     db: Session,
-    batch: Reimbursement,
-    invoices: list[Invoice],
+    claim: Claim,
+    receipts: list[Receipt],
     documents: list[Document],
 ) -> None:
-    ref = batch.reference
+    ref = claim.reference
     _lock_reference(db, ref)
-    db.add(batch)
+    db.add(claim)
     db.flush()
     db.add_all(documents)
-    for invoice in invoices:
-        number = invoice.form_number
+    for receipt in receipts:
         db.add(
-            Receipt(
+            ReceiptRecord(
                 reference=ref,
-                number=number,
-                total_cad=invoice.total_cad_amount,
-                **invoice.model_dump(exclude={"items"}),
+                report_number=receipt.number,
+                total_cad=receipt.total_cad_amount,
+                **receipt.model_dump(exclude={"line_items"}),
             )
         )
     db.flush()
-    for invoice in invoices:
-        number = invoice.form_number
-        for pos, item in enumerate(invoice.items, 1):
+    for receipt in receipts:
+        number = receipt.number
+        for pos, item in enumerate(receipt.line_items, 1):
             db.add(
-                ReceiptItem(
+                LineItemRecord(
                     reference=ref, number=number, position=pos, **item.model_dump()
                 )
             )
     db.flush()
 
 
-def _replay(batch: Reimbursement, digest: str) -> Acceptance:
-    if batch.request_hash != digest:
-        raise SubmissionConflictError
-    return Acceptance(batch.status, batch.reference)
+def _replay(claim: Claim, digest: str) -> Acceptance:
+    if claim.request_hash != digest:
+        raise ClaimConflictError
+    return Acceptance(claim.status, claim.reference)
 
 
-def review_stamp(user: User, draft: ClaimDraft) -> str:
+def review_stamp(member: Member, draft: ClaimDraft) -> str:
     """Pin the reviewed profile, document versions and policy to one revision."""
     values = [
         REVIEW_POLICY,
-        draft.user_id,
+        draft.member_id,
         draft.id,
         draft.revision,
         str(get_settings().minimum_total_cad_amount),
-        _build_submission_user_info(user).model_dump(mode="json"),
-        hashlib.sha256(user.signature_data or b"").hexdigest(),
-        hashlib.sha256(user.void_cheque or b"").hexdigest(),
+        ClaimProfile.model_validate(member).model_dump(mode="json", by_alias=True),
+        hashlib.sha256(member.signature_data or b"").hexdigest(),
+        hashlib.sha256(member.void_cheque or b"").hexdigest(),
     ]
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
 def _close_review(
-    db: Session, owner: int, key: str, token: str, snapshot: User
+    db: Session, owner: int, key: str, token: str, snapshot: Member
 ) -> None:
     # Recheck for edits made while the workbook was being prepared.
-    member = db.get(User, owner, with_for_update=True)
+    member = db.get(Member, owner, with_for_update=True)
     if (
         not member
         or not member.enabled
         or member.session_version != snapshot.session_version
     ):
-        raise SubmissionConflictError
+        raise ClaimConflictError
     draft = db.get(ClaimDraft, (owner, key), with_for_update=True)
     if (
         not draft
@@ -246,81 +235,87 @@ def _close_review(
         or token != review_stamp(snapshot, draft)
         or token != review_stamp(member, draft)
     ):
-        raise SubmissionConflictError
+        raise ClaimConflictError
     draft.state = "submitted"
     draft.updated_at = datetime.now(UTC)
-    draft.invoices = []
+    draft.receipts = []
     draft.attachments = []
 
 
-def accept_submission(
-    user_id: int, key: UUID, revision: int, *, review_token: str
+def accept_claim(
+    member_id: int, key: UUID, revision: int, *, review_token: str
 ) -> Acceptance:
     """Accept only the saved revision that the member reviewed."""
     if not review_token:
-        raise SubmissionConflictError
+        raise ClaimConflictError
     key_text = str(key)
     settings = get_settings()
     with SessionLocal() as db:
-        draft = db.get(ClaimDraft, (user_id, key_text))
+        draft = db.get(ClaimDraft, (member_id, key_text))
         if not draft:
             raise DraftNotFoundError
         if draft.revision != revision or draft.review_hash != review_token:
-            raise SubmissionConflictError
-        existing = accepted_batch(db, user_id, key_text)
+            raise ClaimConflictError
+        existing = accepted_claim(db, member_id, key_text)
         if existing and draft.state == "submitted":
             return Acceptance(existing.status, existing.reference)
-        if draft.state != "active" or previously_submitted(db, user_id, key_text):
-            raise SubmissionConflictError
-        user = db.get(User, user_id)
-        if not user or not user.enabled or review_stamp(user, draft) != review_token:
-            raise SubmissionConflictError
-    _, invoices = validated_claim(draft)
+        if draft.state != "active" or previously_submitted(db, member_id, key_text):
+            raise ClaimConflictError
+        member = db.get(Member, member_id)
+        if (
+            not member
+            or not member.enabled
+            or review_stamp(member, draft) != review_token
+        ):
+            raise ClaimConflictError
+    _, receipts = validated_claim(draft)
     ref = str(uuid4())
     root = settings.sessions_root.resolve()
-    folder = batch_folder(root, ref)
+    folder = claim_folder(root, ref)
     with _volume_lock(root, fcntl.LOCK_SH):
         folder.mkdir(mode=0o700)
         keep = False
         try:
-            documents = _stage_uploads(draft, invoices, ref, folder, settings)
-            digest = _fingerprint(invoices, documents)
+            documents = _stage_uploads(draft, receipts, ref, folder, settings)
+            digest = _fingerprint(receipts, documents)
             if existing:
                 return _replay(existing, digest)
-            if not is_user_profile_complete(user):
-                raise SubmissionError(
+            if not is_profile_complete(member):
+                raise ClaimError(
                     "profile_documents_failed", "Complete your profile first"
                 )
-            profile = _build_submission_user_info(user)
+            profile = ClaimProfile.model_validate(member)
             now = datetime.now(UTC)
-            documents.extend(_freeze_reports(invoices, user, profile, ref, folder, now))
+            documents.extend(
+                _freeze_reports(receipts, member, profile, ref, folder, now)
+            )
             for doc in documents:
                 with (folder / doc.filename).open("rb") as stream:
                     os.fsync(stream.fileno())
             _sync_directory(folder)
             _sync_directory(root)
-            batch = Reimbursement(
+            claim = Claim(
                 reference=ref,
-                user_id=user_id,
+                member_id=member_id,
                 idempotency_key=key_text,
                 request_hash=digest,
                 accepted_at=now,
                 available_at=now,
-                profile=profile.model_dump(mode="json"),
-                total_cad=sum((i.total_cad_amount for i in invoices), Decimal(0)),
+                profile=profile.model_dump(mode="json", by_alias=True),
+                total_cad=sum((i.total_cad_amount for i in receipts), Decimal(0)),
                 drive_parent=settings.google_drive_parent_folder_id,
                 sheet_id=settings.google_sheet_id,
                 sheet_tab=settings.sheet_tab_name,
             )
             with SessionLocal() as db:
                 try:
-                    _close_review(db, user_id, key_text, review_token, user)
-                    _publish(db, batch, invoices, documents)
-                except (IntegrityError, SubmissionConflictError):
+                    _close_review(db, member_id, key_text, review_token, member)
+                    _publish(db, claim, receipts, documents)
+                except (IntegrityError, ClaimConflictError):
                     # A concurrent request may have closed this review while
                     # this request was preparing its own copy of the reports.
                     db.rollback()
-                    winner = accepted_batch(db, user_id, key_text)
+                    winner = accepted_claim(db, member_id, key_text)
                     if winner:
                         return _replay(winner, digest)
                     raise

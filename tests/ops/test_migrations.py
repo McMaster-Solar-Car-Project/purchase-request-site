@@ -8,7 +8,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.util import CommandError
 
-from src.db.models import DraftSubmission, User
+from src.db.models import LegacySubmission, Member
 
 CONFIG = Config("alembic.ini")
 STATUSES = ("processing", "succeeded", "rejected", "needs_review")
@@ -19,18 +19,18 @@ def rows(db):
         return (
             conn.execute(
                 sa.select(
-                    User.id,
-                    User.name,
-                    User.email,
-                    User.personal_email,
-                    User.team,
-                    User.address,
-                    User.signature_data,
-                    User.void_cheque,
-                ).order_by(User.id)
+                    Member.id,
+                    Member.name,
+                    Member.contact_email,
+                    Member.etransfer_email,
+                    Member.team,
+                    Member.address,
+                    Member.signature_data,
+                    Member.void_cheque,
+                ).order_by(Member.id)
             ).all(),
             conn.execute(
-                sa.select(DraftSubmission).order_by(DraftSubmission.draft_id)
+                sa.select(LegacySubmission).order_by(LegacySubmission.draft_id)
             ).all(),
             conn.exec_driver_sql(
                 "SELECT last_value, is_called FROM users_id_seq"
@@ -62,7 +62,7 @@ def legacy(db):
         )
         for i, status in enumerate(STATUSES):
             conn.execute(
-                sa.insert(DraftSubmission).values(
+                sa.insert(LegacySubmission).values(
                     user_id=user_id,
                     draft_id=str(i),
                     status=status,
@@ -114,9 +114,9 @@ def test_verified_adoption_and_repeat(legacy):
     command.upgrade(CONFIG, "head")
     command.upgrade(CONFIG, "head")
     with legacy.connect() as conn:
-        assert conn.scalar(sa.select(User.password_hash)) is None
-        assert not conn.scalar(sa.select(User.enabled))
-        assert conn.scalar(sa.select(User.session_version)) == 3
+        assert conn.scalar(sa.select(Member.password_hash)) is None
+        assert not conn.scalar(sa.select(Member.enabled))
+        assert conn.scalar(sa.select(Member.session_version)) == 3
     assert not sa.inspect(legacy).has_table("account_links")
     assert {"password", "firebase_uid", "email_verified"}.isdisjoint(
         column["name"] for column in sa.inspect(legacy).get_columns("users")
@@ -161,7 +161,7 @@ def test_deployed_directory_and_lagging_sequence(legacy):
     assert_current(legacy)
     assert rows(legacy)[:2] == before
     with Session(legacy) as db:
-        old = db.get_one(User, 427)
+        old = db.get_one(Member, 427)
         assert old.role == "lead" and old.created_at and old.updated_at is None
         invited, _token = invite_member(db, "other@example.org")
         db.commit()
@@ -229,14 +229,14 @@ def test_shared_legacy_credentials_and_ambiguous_contacts_require_club_invite(le
     with legacy.connect() as conn:
         assert not conn.scalar(
             sa.select(sa.func.count())
-            .select_from(User)
-            .where(User.enabled | User.password_hash.is_not(None))
+            .select_from(Member)
+            .where(Member.enabled | Member.password_hash.is_not(None))
         )
         assert (
             conn.scalar(
                 sa.select(sa.func.count())
-                .select_from(User)
-                .where(User.login_email.is_(None))
+                .select_from(Member)
+                .where(Member.login_email.is_(None))
             )
             == 4
         )
@@ -257,7 +257,7 @@ def test_concurrent_token_redemption_succeeds_once(legacy, purpose):
 
     command.upgrade(CONFIG, "head")
     with Session(legacy) as session:
-        user = session.get_one(User, 427)
+        user = session.get_one(Member, 427)
         user.enabled = True
         if purpose == "reset":
             user.password_hash = "old"
@@ -284,13 +284,13 @@ def test_concurrent_token_redemption_succeeds_once(legacy, purpose):
 def test_existing_queue_unchanged_by_running_drafts(legacy):
     from uuid import uuid4
 
-    from src.db.models import ClaimDraft, Reimbursement
+    from src.db.models import Claim, ClaimDraft
 
     command.upgrade(CONFIG, "0003_reimbursements")
     now = datetime.now(UTC)
     with legacy.begin() as conn:
         conn.execute(
-            sa.insert(Reimbursement).values(
+            sa.insert(Claim).values(
                 reference=str(uuid4()),
                 user_id=427,
                 idempotency_key=str(uuid4()),
@@ -305,14 +305,14 @@ def test_existing_queue_unchanged_by_running_drafts(legacy):
                 status="needs_review",
             )
         )
-        queue = conn.execute(sa.select(Reimbursement)).all()
+        queue = conn.execute(sa.select(Claim)).all()
     before = rows(legacy)
     command.upgrade(CONFIG, "head")
     command.upgrade(CONFIG, "head")
     assert_current(legacy)
     assert before == rows(legacy)
     with legacy.connect() as conn:
-        assert conn.execute(sa.select(Reimbursement)).all() == queue
+        assert conn.execute(sa.select(Claim)).all() == queue
         assert not conn.execute(sa.select(ClaimDraft)).all()
 
 
@@ -332,7 +332,9 @@ def test_local_auth_cutover_from_populated_account_schema(legacy):
     assert not sa.inspect(legacy).has_table("account_links")
     with legacy.connect() as conn:
         assert conn.execute(
-            sa.select(User.id, User.session_version, User.enabled, User.password_hash)
+            sa.select(
+                Member.id, Member.session_version, Member.enabled, Member.password_hash
+            )
         ).one() == (427, 9, False, None)
 
 
@@ -358,10 +360,12 @@ def test_firebase_directory_reactivation_is_explicit_and_keeps_owner(legacy):
     assert_current(legacy)
     assert rows(legacy) == before
     with Session(legacy) as db:
-        user = db.get_one(User, 427)
+        user = db.get_one(Member, 427)
         assert user.role == "member" and not user.enabled
         assert user.login_email == "officer@example.org"
-        assert db.scalars(sa.select(User.login_email).where(User.id != 427)).all() == [
+        assert db.scalars(
+            sa.select(Member.login_email).where(Member.id != 427)
+        ).all() == [
             None,
             None,
         ]
@@ -415,7 +419,7 @@ def test_two_simultaneous_demotions_keep_an_admin(db):
         assert sorted(pool.map(demote, ids)) == [False, True]
     with Session(db) as session:
         assert session.scalars(
-            sa.select(User.role).where(User.role == "admin")
+            sa.select(Member.role).where(Member.role == "admin")
         ).all() == ["admin"]
 
 
@@ -444,7 +448,9 @@ def test_login_does_not_lock_during_hash_or_accept_revoked_credentials(
         # A second connection must be able to write before verification finishes.
         with Session(db) as writer:
             member = writer.scalars(
-                sa.select(User).where(User.id == member_id).with_for_update(nowait=True)
+                sa.select(Member)
+                .where(Member.id == member_id)
+                .with_for_update(nowait=True)
             ).one()
             if change == "profile":
                 member.name = "Updated"
@@ -459,7 +465,7 @@ def test_login_does_not_lock_during_hash_or_accept_revoked_credentials(
         return verify(encoded, candidate)
 
     with Session(db) as reader:
-        original = reader.get_one(User, member_id)
+        original = reader.get_one(Member, member_id)
         with monkeypatch.context() as patch:
             patch.setattr(accounts, "_verify_hash", during_verification)
             result = accounts.authenticate_password(

@@ -10,10 +10,10 @@ from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from src.core.business_time import business_time
-from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM
+from src.core.settings import MAX_LINE_ITEMS_PER_RECEIPT, MAX_RECEIPTS
 from src.image_processing import insert_signature_at_cell
-from src.models.submissions import Invoice
-from src.models.user_info import SubmissionUserInfo
+from src.models.claims import Receipt
+from src.models.profiles import ClaimProfile
 
 logger = logging.getLogger(__name__)
 TEMPLATES = Path(__file__).with_name("excel_templates")
@@ -27,7 +27,7 @@ class ExpenseLayout:
     ADDRESS = "F3"
     SIGNATURE = "A34"
     FIRST_ROW = 6
-    LAST_ROW = FIRST_ROW + MAX_FORMS - 1
+    LAST_ROW = FIRST_ROW + MAX_RECEIPTS - 1
     MIN_ROWS = 10
     PURCHASE_DATE = "B"
     VENDOR = "C"
@@ -50,7 +50,7 @@ class PurchaseLayout:
     ADDRESS = "B67"
     SIGNATURE = "B68"
     FIRST_ROW = 9
-    LAST_ROW = FIRST_ROW + MAX_ITEMS_PER_FORM - 1
+    LAST_ROW = FIRST_ROW + MAX_LINE_ITEMS_PER_RECEIPT - 1
     MIN_ROWS = 15
     ITEM = "B"
     USAGE = "C"
@@ -119,8 +119,8 @@ def _hide_unused_rows(
 
 
 def create_expense_report(
-    profile: SubmissionUserInfo,
-    receipts: list[Invoice],
+    profile: ClaimProfile,
+    receipts: list[Receipt],
     folder: Path,
     *,
     accepted_at: datetime | None = None,
@@ -132,7 +132,7 @@ def create_expense_report(
         ws = wb.active
         ws[layout.NAME] = profile.name
         ws[layout.DATE] = now.strftime("%Y-%m-%d")
-        ws[layout.EMAIL] = profile.email
+        ws[layout.EMAIL] = profile.contact_email
         ws[layout.ADDRESS] = profile.address
         _write_expense_rows(ws, receipts)
         if not insert_signature_at_cell(ws, folder, layout.SIGNATURE, 200, 60):
@@ -140,7 +140,7 @@ def create_expense_report(
     return output
 
 
-def _write_expense_rows(ws: Worksheet, receipts: list[Invoice]) -> None:
+def _write_expense_rows(ws: Worksheet, receipts: list[Receipt]) -> None:
     layout = ExpenseLayout
     _hide_unused_rows(
         ws,
@@ -167,8 +167,8 @@ def _write_expense_rows(ws: Worksheet, receipts: list[Invoice]) -> None:
 
 
 def create_purchase_request(
-    profile: SubmissionUserInfo,
-    receipts: list[Invoice],
+    profile: ClaimProfile,
+    receipts: list[Receipt],
     folder: Path,
     *,
     accepted_at: datetime | None = None,
@@ -177,10 +177,10 @@ def create_purchase_request(
     output = folder / _report_filename(
         "PurchaseRequest", profile.name, business_time(accepted_at)
     )
-    tabs = {f"Receipt{receipt.form_number}" for receipt in receipts}
+    tabs = {f"Receipt{receipt.number}" for receipt in receipts}
     with _template_workbook(layout.TEMPLATE, output, tabs) as wb:
         for receipt in receipts:
-            tab = f"Receipt{receipt.form_number}"
+            tab = f"Receipt{receipt.number}"
             if tab not in wb.sheetnames:
                 raise ValueError(f"Purchase request template is missing {tab}")
             ws = wb[tab]
@@ -190,13 +190,11 @@ def create_purchase_request(
     return output
 
 
-def _write_receipt(
-    ws: Worksheet, profile: SubmissionUserInfo, receipt: Invoice
-) -> None:
+def _write_receipt(ws: Worksheet, profile: ClaimProfile, receipt: Receipt) -> None:
     layout = PurchaseLayout
     _hide_unused_rows(
         ws,
-        len(receipt.items),
+        len(receipt.line_items),
         start_row=layout.FIRST_ROW,
         end_row=layout.LAST_ROW,
         min_visible_rows=layout.MIN_ROWS,
@@ -205,12 +203,12 @@ def _write_receipt(
     ws[layout.DATE].number_format = "yyyy-mm-dd"
     ws[layout.CURRENCY] = "USD" if receipt.is_usd else "CAD"
     ws[layout.NAME] = profile.name
-    ws[layout.ETRANSFER_EMAIL] = profile.e_transfer_email
+    ws[layout.ETRANSFER_EMAIL] = profile.etransfer_email
     ws[layout.TEAM] = profile.team
     ws[layout.VENDOR] = receipt.vendor_name
     ws[layout.ADDRESS] = profile.address
 
-    for row, item in enumerate(receipt.items, start=layout.FIRST_ROW):
+    for row, item in enumerate(receipt.line_items, start=layout.FIRST_ROW):
         ws[f"{layout.ITEM}{row}"] = item.name
         ws[f"{layout.USAGE}{row}"] = item.usage
         ws[f"{layout.QUANTITY}{row}"] = item.quantity

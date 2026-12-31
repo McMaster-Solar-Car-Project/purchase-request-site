@@ -14,10 +14,11 @@ from sqlalchemy.orm import Session
 from src.core.business_time import business_time, stored_utc
 from src.core.logging_utils import log_delivery_failure
 from src.core.settings import get_settings
-from src.db.models import DeliveryStep, Document, Reimbursement
+from src.db.models import Claim, DeliveryStep, Document
 from src.db.schema import SessionLocal
+from src.models.profiles import ClaimProfile
+from src.services.claim_tracking import claim_folder
 from src.services.finance import DriveEntry, ReviewError, SheetRow, Target
-from src.services.submission_tracking import batch_folder
 
 MAX_ATTEMPTS = 6
 LEASE_TIME = timedelta(minutes=3)
@@ -33,7 +34,7 @@ class LostLeaseError(Exception):
 
 
 @dataclass(frozen=True)
-class Claim:
+class DeliveryLease:
     reference: str
     token: str
 
@@ -44,16 +45,16 @@ def _now(db: Session) -> datetime:
     return datetime.now(UTC)
 
 
-def claim() -> Claim | None:
+def acquire_lease() -> DeliveryLease | None:
     with SessionLocal.begin() as db:
         now = _now(db)
         job = db.scalar(
-            select(Reimbursement)
+            select(Claim)
             .where(
-                Reimbursement.status.in_(("received", "delivering")),
-                Reimbursement.available_at <= now,
+                Claim.status.in_(("received", "delivering")),
+                Claim.available_at <= now,
             )
-            .order_by(Reimbursement.available_at, Reimbursement.reference)
+            .order_by(Claim.available_at, Claim.reference)
             .limit(1)
             .with_for_update(skip_locked=True)
         )
@@ -65,7 +66,7 @@ def claim() -> Claim | None:
             token = str(uuid4())
             job.lease = token
             job.available_at = now + LEASE_TIME
-            return Claim(job.reference, token)
+            return DeliveryLease(job.reference, token)
         job.status = "needs_review"
         job.lease = None
         job.last_error = "Lease expired on final attempt"
@@ -74,8 +75,8 @@ def claim() -> Claim | None:
     return None
 
 
-def _owned(db: Session, work: Claim) -> Reimbursement:
-    job = db.get(Reimbursement, work.reference, with_for_update=True)
+def _owned(db: Session, work: DeliveryLease) -> Claim:
+    job = db.get(Claim, work.reference, with_for_update=True)
     now = _now(db)
     if (
         job is None
@@ -88,7 +89,7 @@ def _owned(db: Session, work: Claim) -> Reimbursement:
     return job
 
 
-def _finish(work: Claim, error: Exception | None = None) -> None:
+def _finish(work: DeliveryLease, error: Exception | None = None) -> None:
     with SessionLocal.begin() as db:
         job = _owned(db, work)
         job.lease = None
@@ -111,12 +112,12 @@ def _finish(work: Claim, error: Exception | None = None) -> None:
 
 @dataclass
 class Plan:
-    job: Reimbursement
+    job: Claim
     files: list[Document]
     progress: dict[str, str | None]
 
     @classmethod
-    def load(cls, db: Session, job: Reimbursement) -> "Plan":
+    def load(cls, db: Session, job: Claim) -> "Plan":
         docs = list(
             db.scalars(
                 select(Document)
@@ -137,8 +138,8 @@ class Plan:
         month = self.progress["month"]
         if not month:
             raise ReviewError("month unresolved")
-        profile = job.profile
-        name = " ".join(profile["name"].split())
+        profile = ClaimProfile.model_validate(job.profile)
+        name = " ".join(profile.name.split())
         yield (
             "folder",
             DriveEntry(month, f"{name} - {local:%Y-%m-%d}", reference=job.reference),
@@ -156,11 +157,11 @@ class Plan:
                 job.sheet_tab,
                 [
                     local.strftime("%Y-%m-%d %H:%M:%S"),
-                    profile["name"],
-                    profile["email"],
-                    profile["address"],
-                    profile["e_transfer_email"],
-                    profile["team"],
+                    profile.name,
+                    profile.contact_email,
+                    profile.address,
+                    profile.etransfer_email,
+                    profile.team,
                     f"${job.total_cad:.2f}",
                     f"https://drive.google.com/drive/folders/{folder}",
                 ],
@@ -174,7 +175,7 @@ def _content(target: Target) -> Generator[BinaryIO | None]:
         yield None
         return
     doc = target.document
-    folder = batch_folder(get_settings().sessions_root, doc.reference)
+    folder = claim_folder(get_settings().sessions_root, doc.reference)
     path = folder / doc.filename
     if path.resolve().parent != folder or not path.is_file():
         raise ReviewError("missing private document")
@@ -189,7 +190,10 @@ def _content(target: Target) -> Generator[BinaryIO | None]:
 
 
 def _record(
-    work: Claim, name: str, external_id: str | None, month_key: str | None = None
+    work: DeliveryLease,
+    name: str,
+    external_id: str | None,
+    month_key: str | None = None,
 ) -> None:
     with SessionLocal.begin() as db:
         _owned(db, work)
@@ -207,7 +211,9 @@ def _record(
         step.external_id = external_id
 
 
-def _execute(work: Claim, remote: Remote, heartbeat: Callable[[], None] | None) -> None:
+def _execute(
+    work: DeliveryLease, remote: Remote, heartbeat: Callable[[], None] | None
+) -> None:
     with SessionLocal() as db:
         plan = Plan.load(db, _owned(db, work))
     settings = get_settings()
@@ -231,7 +237,7 @@ def _execute(work: Claim, remote: Remote, heartbeat: Callable[[], None] | None) 
             month_key = None
             if name == "month" and isinstance(target, DriveEntry):
                 month_key = f"{target.parent}/{target.name}"
-            # The unique month_key also fences competing batches. A loser will
+            # The unique month_key also fences competing claims. A loser will
             # retry the lookup on its next claim without sending this mutation.
             with _content(target) as content:
                 _record(work, name, None, month_key)
@@ -243,7 +249,7 @@ def _execute(work: Claim, remote: Remote, heartbeat: Callable[[], None] | None) 
 
 
 def deliver(
-    work: Claim, remote: Remote, *, heartbeat: Callable[[], None] | None = None
+    work: DeliveryLease, remote: Remote, *, heartbeat: Callable[[], None] | None = None
 ) -> None:
     try:
         try:

@@ -7,9 +7,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from src.core.business_time import business_time
-from src.core.settings import MAX_FORMS, MAX_ITEMS_PER_FORM, get_settings
+from src.core.settings import MAX_LINE_ITEMS_PER_RECEIPT, MAX_RECEIPTS, get_settings
 from src.db.models import ClaimDraft
-from src.models.submissions import Invoice, SubmissionError, check_amounts
+from src.models.claims import ClaimError, Receipt, check_amounts
 
 CAD_FEES = ("discount_amount", "hst_gst_amount", "shipping_amount")
 
@@ -22,7 +22,7 @@ class Fields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Item(Fields):
+class DraftLineItem(Fields):
     id: UUID
     name: Label = ""
     usage: Label = ""
@@ -30,7 +30,7 @@ class Item(Fields):
     price: Value = ""
 
 
-class Purchase(Fields):
+class DraftReceipt(Fields):
     id: UUID
     vendor_name: Label = ""
     purchase_date: Value = ""
@@ -40,17 +40,19 @@ class Purchase(Fields):
     shipping_amount: Value = ""
     us_additional_fees: Value = ""
     total_cad_amount: Value = ""
-    items: list[Item] = Field(min_length=1, max_length=MAX_ITEMS_PER_FORM)
+    line_items: list[DraftLineItem] = Field(
+        min_length=1, max_length=MAX_LINE_ITEMS_PER_RECEIPT, serialization_alias="items"
+    )
 
     @model_validator(mode="after")
     def distinct_rows(self):
-        if len({item.id for item in self.items}) != len(self.items):
+        if len({item.id for item in self.line_items}) != len(self.line_items):
             raise ValueError("Repeated item ID")
         return self
 
 
 class Attachment(Fields):
-    invoice_id: UUID
+    receipt_id: UUID = Field(serialization_alias="invoice_id")
     kind: Evidence
 
 
@@ -60,12 +62,14 @@ class FileSpec(Attachment):
 
 
 class DraftContents(Fields):
-    invoices: list[Purchase] = Field(max_length=MAX_FORMS)
+    receipts: list[DraftReceipt] = Field(
+        max_length=MAX_RECEIPTS, serialization_alias="invoices"
+    )
 
     @model_validator(mode="after")
-    def distinct_invoices(self):
-        if len({i.id for i in self.invoices}) != len(self.invoices):
-            raise ValueError("Repeated invoice ID")
+    def distinct_receipts(self):
+        if len({i.id for i in self.receipts}) != len(self.receipts):
+            raise ValueError("Repeated receipt ID")
         return self
 
 
@@ -83,10 +87,10 @@ def money(amount: Decimal) -> str:
 
 
 def preview(
-    purchase: dict, files: set[str], number: int
-) -> tuple[dict, Invoice | None]:
+    draft_receipt: dict, files: set[str], number: int
+) -> tuple[dict, Receipt | None]:
     errors: dict[str, str] = {}
-    usd = purchase["currency"] == "USD"
+    usd = draft_receipt["currency"] == "USD"
     for kind in ["receipt", "proof"] if usd else ["receipt"]:
         if kind not in files:
             errors[kind] = (
@@ -94,12 +98,12 @@ def preview(
                 if kind == "receipt"
                 else "Upload proof of payment."
             )
-    if not purchase["vendor_name"].strip():
+    if not draft_receipt["vendor_name"].strip():
         errors["vendor_name"] = "Enter a vendor."
-    if not purchase["purchase_date"]:
+    if not draft_receipt["purchase_date"]:
         errors["purchase_date"] = "Choose a purchase date."
     rows = []
-    for item in purchase["items"]:
+    for item in draft_receipt["line_items"]:
         for key in ("name", "usage", "quantity", "price"):
             if not item[key].strip():
                 errors[f"{item['id']}.{key}"] = "Complete this field."
@@ -113,42 +117,43 @@ def preview(
         )
     amounts = (
         {
-            "paid_cad": purchase["total_cad_amount"],
-            "us_additional_fees": purchase["us_additional_fees"],
+            "paid_cad": draft_receipt["total_cad_amount"],
+            "us_additional_fees": draft_receipt["us_additional_fees"],
         }
         if usd
-        else {field: purchase[field] for field in CAD_FEES}
+        else {field: draft_receipt[field] for field in CAD_FEES}
     )
     result = {"errors": errors, "amount": None, "subtotal": None}
     calculated = None
     try:
-        invoice = Invoice.model_validate(
+        receipt = Receipt.model_validate(
             {
-                "form_number": number,
-                "vendor_name": purchase["vendor_name"].strip() or "—",
-                "purchase_date": purchase["purchase_date"] or business_time().date(),
+                "number": number,
+                "vendor_name": draft_receipt["vendor_name"].strip() or "—",
+                "purchase_date": draft_receipt["purchase_date"]
+                or business_time().date(),
                 "is_usd": usd,
-                "items": rows,
+                "line_items": rows,
                 **amounts,
             }
         )
-        check_amounts(invoice)
+        check_amounts(receipt)
         if not any(
             k.endswith((".price", ".quantity"))
             or k in amounts
             or k == "total_cad_amount"
             for k in errors
         ):
-            calculated = invoice
+            calculated = receipt
             result.update(
-                amount=money(invoice.total_cad_amount),
-                subtotal=money(invoice.subtotal_amount),
+                amount=money(receipt.total_cad_amount),
+                subtotal=money(receipt.subtotal_amount),
             )
     except ValidationError as exc:
         for issue in exc.errors():
             path = issue["loc"]
-            if path[0] == "items":
-                item = purchase["items"][int(path[1])]
+            if path[0] == "line_items":
+                item = draft_receipt["line_items"][int(path[1])]
                 field = "price" if path[2] == "unit_price" else path[2]
                 errors[f"{item['id']}.{field}"] = (
                     "Use a positive whole quantity."
@@ -163,7 +168,7 @@ def preview(
                 errors[
                     "total_cad_amount" if path[0] == "paid_cad" else str(path[0])
                 ] = "Enter a nonnegative amount with up to eight decimal places."
-    except SubmissionError as exc:
+    except ClaimError as exc:
         if exc.error_code == "missing_cad_amount":
             errors["total_cad_amount"] = "Enter the actual CAD charge."
         elif exc.error_code == "zero_usd_total":
@@ -171,32 +176,34 @@ def preview(
                 "USD subtotal and fees must total more than zero."
             )
         else:
-            errors[f"{purchase['items'][0]['id']}.price"] = (
+            errors[f"{draft_receipt['line_items'][0]['id']}.price"] = (
                 "Subtotal must be below 100,000,000."
             )
     except InvalidOperation:
-        errors[f"{purchase['items'][0]['id']}.quantity"] = "Check this quantity."
+        errors[f"{draft_receipt['line_items'][0]['id']}.quantity"] = (
+            "Check this quantity."
+        )
     return result, calculated
 
 
-def _assess(draft: ClaimDraft | None) -> tuple[dict, list[Invoice]]:
-    invoices = []
+def _assess(draft: ClaimDraft | None) -> tuple[dict, list[Receipt]]:
+    receipts = []
     minimum = get_settings().minimum_total_cad_amount
     total = Decimal(0)
     previews = {}
     if draft:
-        for number, invoice in enumerate(draft.invoices, 1):
+        for number, receipt in enumerate(draft.receipts, 1):
             evidence = {
                 doc["kind"]
                 for doc in draft.attachments
-                if doc["invoice_id"] == invoice["id"]
+                if doc["receipt_id"] == receipt["id"]
             }
-            summary, calculated = preview(invoice, evidence, number)
-            previews[invoice["id"]] = summary
+            summary, calculated = preview(receipt, evidence, number)
+            previews[receipt["id"]] = summary
             if calculated is not None:
                 total += calculated.total_cad_amount
                 if not summary["errors"]:
-                    invoices.append(calculated)
+                    receipts.append(calculated)
     remaining = max(Decimal(0), minimum - total)
     return {
         "id": draft.id if draft else None,
@@ -204,27 +211,27 @@ def _assess(draft: ClaimDraft | None) -> tuple[dict, list[Invoice]]:
         "last_operation_id": draft.last_write["id"]
         if draft and draft.last_write
         else None,
-        "invoices": draft.invoices if draft else [],
+        "receipts": draft.receipts if draft else [],
         "attachments": draft.attachments if draft else [],
         "previews": previews,
         "total": money(total),
         "remaining": money(remaining),
         "minimum": money(minimum),
-        "ready": bool(previews) and not remaining and len(invoices) == len(previews),
-    }, invoices
+        "ready": bool(previews) and not remaining and len(receipts) == len(previews),
+    }, receipts
 
 
 def snapshot(draft: ClaimDraft | None) -> dict:
     return _assess(draft)[0]
 
 
-def validated_claim(draft: ClaimDraft) -> tuple[dict, list[Invoice]]:
-    """Return only complete invoices, in the same order used for the preview."""
-    DraftContents.model_validate({"invoices": draft.invoices})
-    summary, invoices = _assess(draft)
+def validated_claim(draft: ClaimDraft) -> tuple[dict, list[Receipt]]:
+    """Return only complete receipts, in the same order used for the preview."""
+    DraftContents.model_validate({"receipts": draft.receipts})
+    summary, receipts = _assess(draft)
     if not summary["ready"]:
-        raise SubmissionError(
+        raise ClaimError(
             "incomplete",
             "Complete each receipt and reach the minimum before reviewing.",
         )
-    return summary, invoices
+    return summary, receipts

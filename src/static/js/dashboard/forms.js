@@ -1,5 +1,5 @@
 const root = document.getElementById("claims");
-const list = document.getElementById("purchases");
+const list = document.getElementById("receipts");
 const template = name => document.getElementById(name + "-template").content.firstElementChild.cloneNode(true);
 const write = (parent, selector, value) => { parent.querySelector(selector).textContent = value; };
 
@@ -16,7 +16,7 @@ export function currency(card) {
 }
 
 function fieldKey(input) {
-    const row = input.closest(".purchase-line");
+    const row = input.closest(".line-item");
     return row ? row.dataset.id + "." + input.dataset.field : input.dataset.field || input.closest(".evidence").dataset.kind;
 }
 
@@ -24,19 +24,19 @@ export function render(state, open) {
     const expanded = new Set([...list.querySelectorAll("details[open]")].map(card => card.dataset.id));
     const touched = new Set([...list.querySelectorAll("[data-touched]")].map(input => input.id));
     list.replaceChildren();
-    state.invoices.forEach((invoice, i) => {
-        const card = template("purchase");
-        card.dataset.id = invoice.id;
-        card.open = invoice.id === open || expanded.has(invoice.id);
+    state.receipts.forEach((receipt, i) => {
+        const card = template("receipt");
+        card.dataset.id = receipt.id;
+        card.open = receipt.id === open || expanded.has(receipt.id);
         write(card, ".ordinal", String(i + 1).padStart(2, "0"));
-        for (const item of invoice.items) {
+        for (const item of receipt.line_items) {
             const line = template("line");
             line.dataset.id = item.id;
             card.querySelector(".lines").append(line);
         }
         for (const input of card.querySelectorAll("input,select")) {
             const key = fieldKey(input);
-            input.id = `entry-${invoice.id}-${key}`;
+            input.id = `entry-${receipt.id}-${key}`;
             if (touched.has(input.id)) input.dataset.touched = "true";
             if (input.type === "date") input.max = root.dataset.today;
             const error = input.closest("label").querySelector(".field-error");
@@ -45,12 +45,12 @@ export function render(state, open) {
                 input.setAttribute("aria-describedby", error.id);
             }
             if (input.type !== "file") {
-                const item = input.closest(".purchase-line");
-                const data = item ? invoice.items.find(row => row.id === item.dataset.id) : invoice;
+                const item = input.closest(".line-item");
+                const data = item ? receipt.line_items.find(row => row.id === item.dataset.id) : receipt;
                 input.value = data[input.dataset.field];
             }
         }
-        for (const file of state.attachments.filter(f => f.invoice_id === invoice.id)) {
+        for (const file of state.attachments.filter(f => f.receipt_id === receipt.id)) {
             const area = card.querySelector(`[data-kind="${file.kind}"]`);
             area.querySelector(".saved-file").hidden = false;
             const link = area.querySelector("a");
@@ -58,7 +58,7 @@ export function render(state, open) {
             link.textContent = file.name;
             write(area, ".choose-file", "Replace file");
         }
-        card.querySelector('[data-action="add-line"]').disabled = invoice.items.length >= Number(root.dataset.maxItems);
+        card.querySelector('[data-action="add-line"]').disabled = receipt.line_items.length >= Number(root.dataset.maxLineItems);
         currency(card);
         list.append(card);
     });
@@ -66,14 +66,14 @@ export function render(state, open) {
 }
 
 export function values(card) {
-    const invoice = { id: card.dataset.id, items: [] };
-    for (const line of card.querySelectorAll(".purchase-line")) invoice.items.push({ id: line.dataset.id });
+    const receipt = { id: card.dataset.id, line_items: [] };
+    for (const line of card.querySelectorAll(".line-item")) receipt.line_items.push({ id: line.dataset.id });
     for (const input of card.querySelectorAll("[data-field]")) {
-        const line = input.closest(".purchase-line");
-        const target = line ? invoice.items.find(item => item.id === line.dataset.id) : invoice;
+        const line = input.closest(".line-item");
+        const target = line ? receipt.line_items.find(item => item.id === line.dataset.id) : receipt;
         target[input.dataset.field] = input.value;
     }
-    return invoice;
+    return receipt;
 }
 
 export function errors(card, state, all = false) {
@@ -90,37 +90,37 @@ export function errors(card, state, all = false) {
 }
 
 export function refresh(state) {
-    const count = state.invoices.length;
+    const count = state.receipts.length;
     write(root, "#count", count);
     write(root, "#total", state.total);
     root.querySelector("#progress").value = state.total;
     const below = Number(state.remaining) > 0;
     write(root, "#remaining", below ? `$${state.remaining} CAD to go` : "Minimum reached");
     root.querySelector(".claim-total").classList.toggle("reached", !below);
-    const incomplete = state.invoices.filter(p => Object.keys(state.previews[p.id].errors).length);
+    const incomplete = state.receipts.filter(p => Object.keys(state.previews[p.id].errors).length);
     write(root, "#readiness", count ? `${count - incomplete.length} of ${count} ${count === 1 ? "receipt" : "receipts"} complete` : "");
     const finish = root.querySelector("#finish");
     finish.hidden = !incomplete.length;
     if (incomplete.length) {
         finish.dataset.target = incomplete[0].id;
-        finish.textContent = `Finish receipt ${state.invoices.indexOf(incomplete[0]) + 1}`;
+        finish.textContent = `Finish receipt ${state.receipts.indexOf(incomplete[0]) + 1}`;
     }
     root.querySelector("#review").hidden = !finish.hidden;
     root.querySelector("#review").disabled = !state.ready;
-    root.querySelector("#add").disabled = count >= Number(root.dataset.maxForms);
+    root.querySelector("#add").disabled = count >= Number(root.dataset.maxReceipts);
     root.querySelector(".ledger-footer").hidden = !state.id;
     root.querySelector("#empty").hidden = count !== 0;
     for (const card of list.children) {
-        const invoice = state.invoices.find(p => p.id === card.dataset.id);
-        const summary = state.previews[invoice.id];
-        write(card, ".vendor", invoice.vendor_name.trim() || "New receipt");
-        write(card, ".when", [invoice.purchase_date, invoice.currency === "USD" && "USD"].filter(Boolean).join(" · "));
+        const receipt = state.receipts.find(p => p.id === card.dataset.id);
+        const summary = state.previews[receipt.id];
+        write(card, ".vendor", receipt.vendor_name.trim() || "New receipt");
+        write(card, ".when", [receipt.purchase_date, receipt.currency === "USD" && "USD"].filter(Boolean).join(" · "));
         write(card, ".amount", summary.amount ? `$${summary.amount} CAD` : "");
-        write(card, ".line-sum", summary.subtotal ? `Item subtotal  $${summary.subtotal} ${invoice.currency}` : "");
+        write(card, ".line-sum", summary.subtotal ? `Item subtotal  $${summary.subtotal} ${receipt.currency}` : "");
         const issue = summary.errors;
         const complete = !Object.keys(issue).length;
         const evidence = [issue.receipt, issue.proof].filter(Boolean).join(" ");
-        const started = invoice.vendor_name.trim() || invoice.purchase_date || summary.amount || !issue.receipt;
+        const started = receipt.vendor_name.trim() || receipt.purchase_date || summary.amount || !issue.receipt;
         write(card, ".completion", complete ? "Complete" : started ? evidence || Object.values(issue)[0] : "In progress");
         card.classList.toggle("complete", complete);
         errors(card, state);
@@ -128,7 +128,7 @@ export function refresh(state) {
 }
 
 export function review(state) {
-    const section = root.querySelector("#review-purchases");
+    const section = root.querySelector("#review-receipts");
     section.replaceChildren();
     const append = (parent, tag, text) => {
         const el = document.createElement(tag);
@@ -136,7 +136,7 @@ export function review(state) {
         parent.append(el);
         return el;
     };
-    state.invoices.forEach((p, i) => {
+    state.receipts.forEach((p, i) => {
         const article = append(section, "article", "");
         article.className = "review-line";
         const heading = append(article, "div", "");
@@ -148,22 +148,22 @@ export function review(state) {
         edit.setAttribute("aria-label", `Edit receipt ${i+1} from ${p.vendor_name}`);
         append(article, "p", `${p.purchase_date} · ${p.currency}`);
         const items = append(article, "ul", "");
-        for (const line of p.items) append(items, "li", `${line.name} · ${line.usage} · ${line.quantity} × $${line.price} ${p.currency}`);
+        for (const line of p.line_items) append(items, "li", `${line.name} · ${line.usage} · ${line.quantity} × $${line.price} ${p.currency}`);
         append(article, "p", p.currency === "USD" ?
             `Fees $${p.us_additional_fees || 0} USD · Actual charge $${p.total_cad_amount} CAD` :
             `Discount $${p.discount_amount || 0} · HST/GST $${p.hst_gst_amount || 0} · Shipping $${p.shipping_amount || 0}`);
-        for (const doc of state.attachments.filter(f => f.invoice_id === p.id && (f.kind === "receipt" || p.currency === "USD"))) {
+        for (const doc of state.attachments.filter(f => f.receipt_id === p.id && (f.kind === "receipt" || p.currency === "USD"))) {
             const link = append(article, "a", (doc.kind === "receipt" ? "Receipt · " : "Proof of payment · ") + doc.name);
             link.href = `/api/drafts/${state.id}/files/${doc.id}`;
         }
     });
     const profile = root.querySelector("#review-profile");
     profile.replaceChildren();
-    const user = state.profile;
-    append(profile, "h2", user.name + " · " + user.team);
-    append(profile, "p", user.address);
-    append(profile, "p", "McMaster Email · " + user.email);
-    append(profile, "p", "E-transfer · " + user.transfer);
+    const member = state.profile;
+    append(profile, "h2", member.name + " · " + member.team);
+    append(profile, "p", member.address);
+    append(profile, "p", "McMaster Email · " + member.contact_email);
+    append(profile, "p", "E-transfer · " + member.etransfer_email);
     append(profile, "p", "Your saved signature and void cheque will be included.");
     write(root, "#review-total", `$${state.total} CAD`);
 }

@@ -15,7 +15,7 @@ from sqlalchemy.orm import defer
 
 from src.core.identity import normalize_email
 from src.core.settings import get_settings
-from src.db.models import AuthToken, User
+from src.db.models import AuthToken, Member
 from src.db.schema import SessionLocal
 from src.services import accounts
 from src.services.finance import GoogleHttp
@@ -105,16 +105,16 @@ def deliver_reset(address: str) -> None:
         return
     try:
         with SessionLocal.begin() as db:
-            user = db.scalar(
-                select(User)
-                .options(defer(User.signature_data), defer(User.void_cheque))
-                .where(User.login_email == normalized, User.enabled)
+            member = db.scalar(
+                select(Member)
+                .options(defer(Member.signature_data), defer(Member.void_cheque))
+                .where(Member.login_email == normalized, Member.enabled)
                 .with_for_update()
             )
-            if user is None:
+            if member is None:
                 return
-            purpose = accounts.link_purpose(user)
-            token = accounts.create_auth_token(db, user.id, purpose)
+            purpose = accounts.link_purpose(member)
+            token = accounts.create_auth_token(db, member.id, purpose)
         send_password_link(normalized, token, purpose)
     except Exception as exc:
         logger.error("Password link request failed (%s)", type(exc).__name__)

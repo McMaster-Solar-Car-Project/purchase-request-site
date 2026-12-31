@@ -9,11 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.core.business_time import business_time, stored_utc
-from src.db.models import Document, Reimbursement
+from src.db.models import Claim, Document
 from src.db.schema import get_db
 from src.models.drafts import money
 from src.routers.utils import Principal, current_member, templates
-from src.services.submission_tracking import (
+from src.services.claim_tracking import (
     purchase_report,
     report_path,
     verified_report,
@@ -22,19 +22,20 @@ from src.services.submission_tracking import (
 router = APIRouter(tags=["download"])
 
 
-@router.get("/submissions/{reference}/report")
+@router.get("/submissions/{reference}/report", include_in_schema=False)
+@router.get("/claims/{reference}/report")
 def report_by_reference(
     reference: UUID,
     account: Principal = Depends(current_member),
     db: Session = Depends(get_db),
 ):
-    batch = db.scalar(
-        select(Reimbursement).filter_by(user_id=account.id, reference=str(reference))
+    claim = db.scalar(
+        select(Claim).filter_by(member_id=account.id, reference=str(reference))
     )
-    if not batch:
+    if not claim:
         raise HTTPException(404, "Report not found")
-    report = purchase_report(db, batch.reference)
-    if not report and batch.status in ("received", "delivering"):
+    report = purchase_report(db, claim.reference)
+    if not report and claim.status in ("received", "delivering"):
         return Response(
             "Report pending. Check your history again later.",
             202,
@@ -60,7 +61,8 @@ def report_by_reference(
     )
 
 
-@router.get("/submissions")
+@router.get("/submissions", include_in_schema=False)
+@router.get("/claims")
 def history(
     request: Request,
     page: int = Query(1, ge=1, le=1000000),
@@ -68,28 +70,27 @@ def history(
     db: Session = Depends(get_db),
 ):
     query = (
-        select(Reimbursement, Document)
+        select(Claim, Document)
         .outerjoin(
             Document,
-            (Document.reference == Reimbursement.reference)
-            & (Document.kind == "purchase"),
+            (Document.reference == Claim.reference) & (Document.kind == "purchase"),
         )
-        .where(Reimbursement.user_id == account.id)
-        .order_by(Reimbursement.accepted_at.desc(), Reimbursement.reference)
+        .where(Claim.member_id == account.id)
+        .order_by(Claim.accepted_at.desc(), Claim.reference)
         .offset((page - 1) * 20)
         .limit(21)
     )
     rows = db.execute(query).all()
     records = [
         {
-            "reference": batch.reference,
-            "date": business_time(stored_utc(batch.accepted_at)).strftime("%b %d, %Y"),
-            "total": money(batch.total_cad),
-            "status": batch.status,
+            "reference": claim.reference,
+            "date": business_time(stored_utc(claim.accepted_at)).strftime("%b %d, %Y"),
+            "total": money(claim.total_cad),
+            "status": claim.status,
             "available": report_path(doc) is not None,
-            "pending": doc is None and batch.status in ("received", "delivering"),
+            "pending": doc is None and claim.status in ("received", "delivering"),
         }
-        for batch, doc in rows[:20]
+        for claim, doc in rows[:20]
     ]
     return templates.TemplateResponse(
         request=request,

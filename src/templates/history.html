@@ -17,7 +17,7 @@
             <strong class="claim-number">${{ entry.total }} CAD</strong>
             {{ delivery(entry.status) }}
             {% if entry.available %}
-            <a href="/submissions/{{ entry.reference }}/report" aria-label="Download report for {{ entry.date }}, ${{ entry.total }} CAD" class="button button--secondary">Download report</a>
+            <a href="/claims/{{ entry.reference }}/report" aria-label="Download report for {{ entry.date }}, ${{ entry.total }} CAD" class="button button--secondary">Download report</a>
             {% elif entry.pending %}<span>Report pending</span>
             {% else %}<span>Report unavailable.</span>{% endif %}
         </article>

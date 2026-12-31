@@ -11,8 +11,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from src.core.assets import STATIC_DIRECTORY
 from src.models.google_auth import DriveGrant, GmailGrant, GoogleServiceAccountEnv
 
-MAX_ITEMS_PER_FORM = 50
-MAX_FORMS = 25
+MAX_LINE_ITEMS_PER_RECEIPT = 50
+MAX_RECEIPTS = 25
 
 
 def format_upload_size(size: int) -> str:
@@ -48,7 +48,7 @@ class Settings(BaseSettings):
         alias="MAX_UPLOAD_FILE_BYTES",
         gt=0,
     )
-    max_submission_upload_bytes: int = Field(
+    max_claim_upload_bytes: int = Field(
         default=100 * 1024 * 1024,
         alias="MAX_SUBMISSION_UPLOAD_BYTES",
         gt=0,
@@ -185,7 +185,7 @@ class Settings(BaseSettings):
                 )
             if self.public_origin == "https://localhost":
                 raise ValueError("Set PUBLIC_ORIGIN in production")
-        if self.max_submission_upload_bytes < self.max_upload_file_bytes:
+        if self.max_claim_upload_bytes < self.max_upload_file_bytes:
             raise ValueError(
                 "MAX_SUBMISSION_UPLOAD_BYTES must be at least MAX_UPLOAD_FILE_BYTES"
             )

@@ -1,4 +1,4 @@
-"""Read owner-scoped receipts and verify the purchase workbook."""
+"""Read owner-scoped claims and verify the purchase workbook."""
 
 import re
 from hashlib import sha256
@@ -9,17 +9,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.core.settings import get_settings
-from src.db.models import Document, DraftSubmission, Reimbursement
+from src.db.models import Claim, Document, LegacySubmission
 
 
-def batch_folder(root: Path, reference: str) -> Path:
+def claim_folder(root: Path, reference: str) -> Path:
     return root.resolve() / f"batch-{UUID(reference)}"
 
 
-def accepted_batch(db: Session, user_id: int, key: str) -> Reimbursement | None:
-    return db.scalar(
-        select(Reimbursement).filter_by(user_id=user_id, idempotency_key=key)
-    )
+def accepted_claim(db: Session, member_id: int, key: str) -> Claim | None:
+    return db.scalar(select(Claim).filter_by(member_id=member_id, idempotency_key=key))
 
 
 def purchase_report(db: Session, reference: str) -> Document | None:
@@ -38,7 +36,7 @@ def report_path(doc: Document | None) -> Path | None:
         )
     ):
         return None
-    folder = batch_folder(get_settings().sessions_root, doc.reference)
+    folder = claim_folder(get_settings().sessions_root, doc.reference)
     path = folder / doc.filename
     try:
         if (
@@ -63,7 +61,7 @@ def verified_report(doc: Document | None) -> bytes | None:
         return None
 
 
-def previously_submitted(db: Session, user_id: int, key: str) -> bool:
+def previously_submitted(db: Session, member_id: int, key: str) -> bool:
     """A previous or uncertain delivery must never be sent a second time."""
-    receipt = db.get(DraftSubmission, (user_id, key))
-    return receipt is not None and receipt.status != "rejected"
+    legacy = db.get(LegacySubmission, (member_id, key))
+    return legacy is not None and legacy.status != "rejected"

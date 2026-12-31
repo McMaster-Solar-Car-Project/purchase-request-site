@@ -11,7 +11,7 @@
         <nav class="site-nav" aria-label="Main navigation">
             {% for key, url, label in [
                 ("draft", "/dashboard", "Current draft"),
-                ("history", "/submissions", "Claim history"),
+                ("history", "/claims", "Claim history"),
                 ("profile", "/edit-profile", "Profile")
             ] %}
             <a href="{{ url }}" {% if key == member_page %}aria-current="page"{% endif %}>{{ label }}</a>

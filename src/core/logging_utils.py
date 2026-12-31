@@ -23,7 +23,7 @@ def configure_logging() -> None:
     )
 
 
-def log_user_activity(action: str, email: str) -> None:
+def log_member_activity(action: str, email: str) -> None:
     if not _activity_enabled:
         return
     import sentry_sdk.logger

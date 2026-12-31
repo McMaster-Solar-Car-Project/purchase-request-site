@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session
 
 from src.core.settings import format_upload_size, get_settings
 from src.db.schema import get_db
-from src.models.user_service import (
-    get_user_by_id,
-    get_user_signature_as_data_url,
-)
 from src.routers.utils import Principal, current_member, templates
-from src.services.profile_updates import ProfileUploadSizeError, update_user_profile
+from src.services.profile_updates import ProfileUploadSizeError, update_profile
+from src.services.profiles import (
+    get_member_by_id,
+    signature_data_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +28,9 @@ def edit_profile_get(
     db: Session = Depends(get_db),
     account: Principal = Depends(current_member),
 ):
-    user = get_user_by_id(db, account.id)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    member = get_member_by_id(db, account.id)
+    if not member:
+        raise HTTPException(status_code=404, detail="Member not found")
 
     settings = get_settings()
     signature_limit = format_upload_size(settings.max_signature_upload_bytes)
@@ -45,9 +45,9 @@ def edit_profile_get(
         name="edit_profile.html",
         context={
             "title": "Edit Profile - Purchase Request Site",
-            "user": user,
-            "signature_data_url": get_user_signature_as_data_url(user),
-            "has_void_cheque": user.has_valid_void_cheque,
+            "member": member,
+            "signature_data_url": signature_data_url(member),
+            "has_void_cheque": member.has_valid_void_cheque,
             "max_signature_bytes": settings.max_signature_upload_bytes,
             "max_cheque_bytes": settings.max_void_cheque_upload_bytes,
             "signature_limit": signature_limit,
@@ -62,8 +62,8 @@ def edit_profile_get(
 def edit_profile_post(
     request: Request,
     name: str = Form(...),
-    email: str = Form(...),
-    personal_email: str = Form(...),
+    contact_email: str = Form(...),
+    etransfer_email: str = Form(...),
     team: str = Form(...),
     address: str = Form(...),
     signature: UploadFile = File(None),
@@ -71,16 +71,16 @@ def edit_profile_post(
     db: Session = Depends(get_db),
     account: Principal = Depends(current_member),
 ):
-    user = get_user_by_id(db, account.id)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    member = get_member_by_id(db, account.id)
+    if not member:
+        raise HTTPException(status_code=404, detail="Member not found")
 
     try:
-        update_user_profile(
-            user,
+        update_profile(
+            member,
             name=name,
-            email=email,
-            personal_email=personal_email,
+            contact_email=contact_email,
+            etransfer_email=etransfer_email,
             team=team,
             address=address,
             signature=signature,

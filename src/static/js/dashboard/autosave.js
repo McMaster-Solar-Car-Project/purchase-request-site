@@ -12,7 +12,7 @@ export class DashboardAutosave {
     failed = false;
 
     constructor() {
-        $("purchases").addEventListener("input", event => {
+        $("receipts").addEventListener("input", event => {
             if (!event.target.dataset.field) return;
             this.dirty.add(event.target.closest("details"));
             $("review").disabled = true;
@@ -69,8 +69,8 @@ export class DashboardAutosave {
                 const cards = this.dirty;
                 this.dirty = new Set();
                 const edits = new Map(Array.from(cards, card => [card.dataset.id, values(card)]));
-                const invoices = this.state.invoices.map(p => edits.get(p.id) ?? p);
-                this.pending = { cards, save: saveDraft(this.state, invoices) };
+                const receipts = this.state.receipts.map(p => edits.get(p.id) ?? p);
+                this.pending = { cards, save: saveDraft(this.state, receipts) };
             }
             try {
                 this.state = await this.pending.save();

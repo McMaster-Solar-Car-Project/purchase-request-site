@@ -47,8 +47,8 @@ export function mutation(draft, path, method, body) {
     };
 }
 
-export function saveDraft(draft, invoices) {
-    return mutation(draft, "", "PUT", { invoices });
+export function saveDraft(draft, receipts) {
+    return mutation(draft, "", "PUT", { receipts });
 }
 
 export async function digest(file) {

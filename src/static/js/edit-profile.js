@@ -18,8 +18,8 @@ function warnBeforeLeaving(event) {
 form.addEventListener("input", () => window.addEventListener("beforeunload", warnBeforeLeaving));
 form.addEventListener("submit", event => {
     let message;
-    if (form.elements.name.value === "default_name") message = "User is still using default name.";
-    else if (form.elements.personal_email.value === "default_email@gmail.com") message = "User is still using default personal email.";
+    if (form.elements.name.value === "default_name") message = "Enter your name.";
+    else if (form.elements.etransfer_email.value === "default_email@gmail.com") message = "Enter your e-transfer email.";
     if (message) {
         event.preventDefault();
         event.stopPropagation();
