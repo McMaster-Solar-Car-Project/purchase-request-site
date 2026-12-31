@@ -5,14 +5,14 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import DEFAULT, Mock
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from src import data_processing
+from src import workbooks
 from src.core.settings import Settings
 from src.db.schema import User
 from src.services import submission_workflow as workflow
@@ -47,8 +47,8 @@ class Pipeline:
 @pytest.fixture
 def pipeline(signed_in_client, monkeypatch):
     settings = workflow.get_settings()
-    purchase = Mock(wraps=data_processing.create_purchase_request)
-    expense = Mock(wraps=data_processing.create_expense_report)
+    purchase = Mock(wraps=workbooks.create_purchase_request)
+    expense = Mock(wraps=workbooks.create_expense_report)
     monkeypatch.setattr(workflow, "create_purchase_request", purchase)
     monkeypatch.setattr(workflow, "create_expense_report", expense)
     return Pipeline(signed_in_client, settings, purchase, expense)
@@ -81,24 +81,19 @@ def test_success_uses_signed_in_profile(pipeline):
     assert invoices[0].purchase_date == date(2024, 1, 15)
     assert invoices[0].subtotal_amount == invoices[0].total_cad_amount == Decimal("100")
     pipeline.expense.assert_called_once_with(
-        folder, user, invoices, **pipeline.purchase.call_args.kwargs
+        user, invoices, folder, **pipeline.purchase.call_args.kwargs
     )
     assert Path(folder).is_dir()
     assert (Path(folder) / "1_Amazon.pdf").read_bytes() == b"%PDF-one"
 
 
 @pytest.mark.parametrize("report", ["purchase", "expense"])
-@pytest.mark.parametrize("exception", [True, False])
-def test_missing_output_keeps_draft_for_retry(pipeline, report, exception):
+@pytest.mark.parametrize("failure", [OSError, ValueError])
+def test_missing_output_keeps_draft_for_retry(pipeline, report, failure):
     review = review_draft(pipeline.client, invoice()).json()
     writer = getattr(pipeline, report)
-    if exception:
-        writer.side_effect = RuntimeError("Report generation failed")
-    else:
-        writer.return_value = False
-    assert submit_review(pipeline.client, review).status_code == (
-        500 if exception else 422
-    )
+    writer.side_effect = failure("Report generation failed")
+    assert submit_review(pipeline.client, review).status_code == 500
     assert not list(pipeline.settings.sessions_root.glob("batch-*"))
     assert (
         pipeline.client.get(BASE + "/current").json()["attachments"]
@@ -106,7 +101,6 @@ def test_missing_output_keeps_draft_for_retry(pipeline, report, exception):
     )
     writer.side_effect = None
     # A corrected template can reprocess the exact same review.
-    writer.return_value = DEFAULT
     assert submit_review(pipeline.client, review).json()["status"] == "received"
 
 

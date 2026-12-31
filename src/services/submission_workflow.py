@@ -16,7 +16,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.core.settings import Settings, get_settings
-from src.data_processing import create_expense_report, create_purchase_request
 from src.db.models import ClaimDraft, Document, Receipt, ReceiptItem, Reimbursement
 from src.db.schema import SessionLocal, User
 from src.models.drafts import validated_claim
@@ -40,6 +39,7 @@ from src.services.submission_tracking import (
     batch_folder,
     previously_submitted,
 )
+from src.workbooks import create_expense_report, create_purchase_request
 
 REVIEW_POLICY = "round-final-cad-per-receipt-half-up"
 
@@ -131,20 +131,12 @@ def _freeze_reports(
         raise SubmissionError(
             "profile_documents_failed", "Could not stage profile documents"
         )
-    filename = create_purchase_request(
-        profile, invoices, str(folder), accepted_at=instant
-    )
-    if not filename or not create_expense_report(
-        str(folder), profile, invoices, accepted_at=instant
-    ):
-        raise SubmissionError(
-            "processing_failed", "A required workbook was not generated"
-        )
-    (expense,) = folder.glob("*-ExpenseReport-*.xlsx")
+    purchase = create_purchase_request(profile, invoices, folder, accepted_at=instant)
+    expense = create_expense_report(profile, invoices, folder, accepted_at=instant)
     return [
         _document(signature, ref, "signature"),
         _document(cheque, ref, "cheque"),
-        _document(folder / filename, ref, "purchase"),
+        _document(purchase, ref, "purchase"),
         _document(expense, ref, "expense"),
     ]
 

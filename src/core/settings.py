@@ -13,12 +13,6 @@ from src.models.google_auth import DriveGrant, GmailGrant, GoogleServiceAccountE
 
 MAX_ITEMS_PER_FORM = 50
 MAX_FORMS = 25
-MIN_EXCEL_ITEM_ROWS = 15
-EXCEL_ITEM_START_ROW = 9
-EXCEL_ITEM_END_ROW = 58
-EXPENSE_REPORT_START_ROW = 6
-EXPENSE_REPORT_MIN_ROWS = 10
-EXPENSE_REPORT_END_ROW = EXPENSE_REPORT_START_ROW + MAX_FORMS - 1
 
 
 def format_upload_size(size: int) -> str:
